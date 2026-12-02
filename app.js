@@ -19,7 +19,7 @@ const DEMO = [['Финики','Финики FINDI caramel','150г','1704','1976'
 
 /* ============ 2. ХЕЛПЕРЫ И СОСТОЯНИЕ ============ */
 /* Версия сборки: должна совпадать с <meta name="ver"> в index.html. Если файлы на хостинге разных версий — покажем красную плашку. */
-const VER = '38.2';
+const VER = '38.3';
 const NEED = 36;   // нужная версия Code.gs на сервере
 { const m = document.querySelector('meta[name=ver]');
   if (!m || m.content != VER) document.body.insertAdjacentHTML('afterbegin', '<div style="background:#C82B27;color:#fff;padding:12px;font-weight:800">Файлы сайта разных версий. Загрузите ВСЕ файлы из архива заново (index.html, styles.css, app.js, sw.js) и обновите страницу дважды.</div>') }
@@ -55,7 +55,7 @@ function safeO(x) { // заявка из хранилища, файла или �
 const safeL = l => (Array.isArray(l) ? l : []).map(safeO).filter(Boolean);
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const num = v => parseFloat(String(v).replace(/[^\d.,-]/g, '').replace(',', '.')) || 0; // «1 500 ₸» → 1500
-const qf = n => String(+nz(n).toFixed(2));
+const qf = n => String(+nz(n).toFixed(2)).replace('.', ',');   // v38.3: количество показываем с запятой («2,5кг»), ввод запятой и точки понимает num()
 // Суммы на экране — с разделителем разрядов (48 210 ₸). Только для показа: текст заявки в WhatsApp и CSV остаются без разделителей (строгий формат для оператора)
 const fm = n => { const x = nz(n), [i, d] = String(Math.abs(x)).split('.'); return (x < 0 ? '−' : '') + i.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0') + (d ? ',' + d : '') };
 const tg = n => fm(n) + '\u00A0₸';
@@ -125,8 +125,10 @@ function delOrder(id, ts) { // ts — время удаления; 0 — вер�
 }
 // Позиция в корзине: cart[id] = { q: количество, p: ручная цена (необязательно) }
 const pid = p => p.n + '|' + p.g + '|' + p.u;
-const step = p => 1;   // v37.9: шаг во всех единицах — 1 (весовой «кг» — целые килограммы, решение владельца 27.10.2026)
-const frac = p => /^(г|гр|л)$/i.test(String(p.u || '').trim());   // v36.3: дробное количество — только мелкие весовые единицы («г», «гр», «л»); «шт», «кг» и прочие — целые (v37.9: «кг» теперь целые)
+const kgU = p => /^кг$/i.test(String(p.u || '').trim());   // v38.3: весовая единица «кг»
+const step = p => kgU(p) ? .5 : 1;   // v38.3: «кг» — шаг 0,5 (решение владельца 02.12.2026, заменяет шаг 1 из 37.9); прочие единицы — 1
+const fine = p => /^(г|гр|л)$/i.test(String(p.u || '').trim());   // v36.3: мелкие весовые единицы — дробное количество без сетки шага
+const frac = p => fine(p) || kgU(p);   // v38.3: дробное разрешено для «г», «гр», «л» (свободно) и «кг» (по сетке 0,5); «шт» и прочие — целые
 const QMAX = 1e5, DMAX = 50, DASK = 20;   // v36.3: границы как у сервера (количество ≤ 100 000); скидка до 50 %, выше 20 % — переспросить при отправке
 const qty = p => cart[pid(p)]?.q || 0;
 const price = p => cart[pid(p)]?.p ?? p.pr;
@@ -231,7 +233,7 @@ function drawList() {
   el.innerHTML = l.map((p, i) => `<article class="pc" style="--i:${Math.min(i, 8)}"><button class="fv${isFav(p) ? ' on' : ''}" data-a="fav" data-id="${esc(pid(p))}" aria-label="В избранное">${ico('star', 18)}</button><button class="ph" data-a="zoom" data-src="${esc(picU(p.f, 'z') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" aria-label="Увеличить фото"><img src="${esc(picU(p.f, 't') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" onerror="imgFb(this)" loading="lazy" decoding="async" alt="">${p.g ? `<span class="tag">${esc(p.g)}</span>` : ''}${bdg(p)}</button><div class="pb"><b>${esc(p.n)}</b>${p.g || p.hot || p.pm ? `<span class="gl">${esc([p.g, p.pm ? 'Продвигаем' : '', p.hot ? 'Ходовой' : ''].filter(Boolean).join(' · '))}</span>` : ''}<span class="pr">${p.pr ? tg(p.pr) : '—'} <small>/ ${esc(p.u)}</small>${noRt(p) && p.pr ? ' <small class="nrt">без ретро</small>' : ''}</span>${pvl(p)}<div class="ctl" data-c="${esc(pid(p))}">${ctl(p)}</div></div></article>`).join('') || `<p class="empty">${cat == FAV ? 'Нажмите ★ на карточке товара — он появится здесь' : 'Ничего не найдено'}</p>`;
   el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); // перезапуск анимации
 }
-const nxQ = (p, d) => { const q = qty(p), s = step(p); return frac(p) ? q + d * s : d > 0 ? Math.floor(q / s + 1e-9) * s + s : Math.ceil(q / s - 1e-9) * s - s };   // v37.9: «+»/«−» от дробного количества старой заявки (2,5 кг) идут к ближайшему целому: 3 / 2
+const nxQ = (p, d) => { const q = qty(p), s = step(p); return fine(p) ? q + d * s : d > 0 ? Math.floor(q / s + 1e-9) * s + s : Math.ceil(q / s - 1e-9) * s - s };   // v38.3: «+»/«−» ведут на сетку шага («кг» — 0,5, «шт» — целые); 2,3 кг → 2,5 / 2; «г», «гр», «л» — как раньше
 function setQ(p, v) {
   const k = pid(p), old = qty(p), prev = cart[k]; v = Math.max(0, Math.round(v * 100) / 100) || 0;
   if (!v) delete cart[k]; else cart[k] = { ...cart[k], q: v };
@@ -1612,7 +1614,7 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
 document.addEventListener('change', e => { const t = e.target;
   if (t.id == 'ct' || t.id == 'op') return saveSet();   // v37.2
   if (t.dataset.q !== undefined) { const p = find(t.dataset.q); if (!p) return; let v = num(t.value), m = '';   // v36.3: ввод количества — те же границы, что у сервера
-    if (v < 0) { v = 0 } if (v > QMAX) { v = QMAX; m = 'Не больше 100 000 ' + p.u } else if (!frac(p) && v != Math.round(v)) { v = Math.max(1, Math.round(v)); m = 'В «' + p.u + '» — только целые: ' + v + ' ' + p.u }
+    if (v < 0) { v = 0 } if (v > QMAX) { v = QMAX; m = 'Не больше 100 000 ' + p.u } else if (!fine(p) && v > 0) { const s = step(p), r = Math.max(s, Math.round(v / s) * s); if (v != r) { v = r; m = s < 1 ? 'В «' + p.u + '» — шаг ' + qf(s) + ': ' + qf(v) + ' ' + p.u : 'В «' + p.u + '» — только целые: ' + qf(v) + ' ' + p.u } }   // v38.3: «кг» — на сетку 0,5; «шт» — на целые; 0 по-прежнему убирает позицию
     setQ(p, v); if (m) toast(m) }
   else if (t.id == 'dc') { const v0 = num(t.value), v = Math.min(DMAX, Math.max(0, Math.round(v0 * 10) / 10)); disc = v; save(); bar(); cartView(); if (v != v0) toast(v0 < 0 ? 'Скидка не может быть меньше 0' : 'Скидка — не больше ' + DMAX + '%') }   // v36.3: было без нижней границы (−5 % увеличивало итог)
   else if (t.id == 'rch') { H.r = t.value; save() }

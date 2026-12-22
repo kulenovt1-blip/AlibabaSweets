@@ -19,7 +19,7 @@ const DEMO = [['Финики','Финики FINDI caramel','150г','1704','1976'
 
 /* ============ 2. ХЕЛПЕРЫ И СОСТОЯНИЕ ============ */
 /* Версия сборки: должна совпадать с <meta name="ver"> в index.html. Если файлы на хостинге разных версий — покажем красную плашку. */
-const VER = '38.4';
+const VER = '39.0';
 const NEED = 36;   // нужная версия Code.gs на сервере
 { const m = document.querySelector('meta[name=ver]');
   if (!m || m.content != VER) document.body.insertAdjacentHTML('afterbegin', '<div style="background:#C82B27;color:#fff;padding:12px;font-weight:800">Файлы сайта разных версий. Загрузите ВСЕ файлы из архива заново (index.html, styles.css, app.js, sw.js) и обновите страницу дважды.</div>') }
@@ -172,13 +172,23 @@ function imgFb(i) { if (!i.dataset.f && i.dataset.o && i.getAttribute('src') != 
 let hasVat = true;
 function colMap(rows) {
   const h = (rows[0] || []).map(x => String(x).toLowerCase()), f = re => h.findIndex(x => re.test(x));
-  const m = { c: f(/катег/), n: f(/назв/), g: f(/грам|фасов/), u: f(/един/), f: f(/фото/), h: f(/продвиг|ходов/), pn: -1, pv: -1, pt: -1 };   // v31: колонка «Продвигать» (старое название «Ходовой» тоже принимается)
+  const m = { c: f(/катег/), n: f(/назв/), g: f(/грам|фасов/), u: f(/един/), f: f(/фото/), o: f(/^\s*снят/), h: f(/продвиг|ходов/), pn: -1, pv: -1, pt: -1 };   // v31: колонка «Продвигать» (старое название «Ходовой» тоже принимается)
   h.forEach((x, i) => { if (/ретро/.test(x)) m.pt = i; else if (/ндс/.test(x)) { if (/без/.test(x)) m.pn = i; else m.pv = i } else if (/^цена/.test(x) && m.pn < 0) m.pn = i });   // v38: «Ретро-цена» — цена с НДС по ретро-условиям; заголовок без «НДС» и не с «Цена…», иначе старые версии примут её за обычную цену
   return m.n < 0 || (m.pn < 0 && m.pv < 0) ? { c: 0, n: 1, g: 2, pn: 3, pv: 4, u: 5, f: 6, pt: -1 } : m;
 }
-const toProducts = rows => { const m = colMap(rows), v = (r, i) => i >= 0 ? String(r[i] || '') : ''; hasVat = m.pv >= 0;
-  return rows.slice(1).filter(r => v(r, m.n).trim() && (num(v(r, m.pn)) > 0 || num(v(r, m.pv)) > 0)).map(r =>
-    ({ c: v(r, m.c).trim() || 'Прочее', n: v(r, m.n).trim(), g: v(r, m.g).trim(), pn: num(v(r, m.pn)), pv: num(v(r, m.pv)), pt: num(v(r, m.pt)), pr: 0, u: v(r, m.u).trim() || 'шт', f: photo(v(r, m.f)), pc: /^(да|yes|y|1|\+|x|true)$/i.test(v(r, m.h).trim()), hot: false, pm: false })) };
+let offRaw = [], hasRt = false;   // v39: offRaw — строки прайса с отметкой в колонке «Снят»; hasRt — в прайсе есть колонка «Ретро-цена»
+const toProducts = rows => { const m = colMap(rows), v = (r, i) => i >= 0 ? String(r[i] || '') : ''; hasVat = m.pv >= 0; hasRt = m.pt >= 0; const isOff = r => !/^(|нет|no|0|-|false|ложь)$/i.test(v(r, m.o).trim()), all = rows.slice(1).filter(r => v(r, m.n).trim() && (num(v(r, m.pn)) > 0 || num(v(r, m.pv)) > 0)).map(r =>
+    ({ c: v(r, m.c).trim() || 'Прочее', n: v(r, m.n).trim(), g: v(r, m.g).trim(), pn: num(v(r, m.pn)), pv: num(v(r, m.pv)), pt: num(v(r, m.pt)), pr: 0, u: v(r, m.u).trim() || 'шт', f: photo(v(r, m.f)), pc: /^(да|yes|y|1|\+|x|true)$/i.test(v(r, m.h).trim()), hot: false, pm: false, off: isOff(r) }));
+  offRaw = all.filter(p => p.off); return all.filter(p => !p.off) };
+/* v39. Правки прайса, сделанные с этого телефона: Google обновляет опубликованный CSV с задержкой, поэтому до его обновления показываем то, что подтвердил сервер.
+   px — [{ k, p — товар целиком, off, at }]. Правка забывается, когда свежий CSV с ней совпал или прошло 30 минут (дальше прав прайс) */
+let offL = [], px = Array.isArray(LS('px')) ? LS('px').filter(x => x && x.k && x.p) : [];
+function pxMix(on, off, fresh) { const has = (L, k) => L.find(p => pid(p) == k);
+  if (fresh && px.length) { px = px.filter(x => { const a = has(on, x.k), o = has(off, x.k), c = x.off ? !a && o : a; return !(c && c.pn == x.p.pn && c.pv == x.p.pv && c.pt == x.p.pt) && Date.now() - x.at < 18e5 }); LS('px', px) }
+  on = [...on]; off = [...off]; px.forEach(x => { const i = on.findIndex(p => pid(p) == x.k), p = { ...x.p, off: !!x.off }; off = off.filter(q => pid(q) != x.k);
+    if (x.off) { on = on.filter(q => pid(q) != x.k); off.push(p) } else if (i >= 0) on[i] = p; else on.push(p) });
+  offL = off; return on }
+const mkP = (rows, fresh) => { const L = toProducts(rows); return pxMix(L, offRaw, fresh) };
 const RTV = 38;   // v38: ретро нужен Code.gs 38: старый сервер отбросил бы флаг, и в таблице заявка выглядела бы обычной
 const retroOK = () => P.some(p => p.pt > 0) && (!CFG.API_URL || srvV >= RTV);   // в прайсе есть ретро-цены и сервер их понимает
 const rtOn = () => S.mode == 'vat' && !!S.rt && retroOK();   // ретро бывает только с НДС
@@ -191,7 +201,7 @@ const applyMode = () => { rtAp = rtOn(); P.forEach(p => p.pr = S.mode == 'vat' ?
 async function load() {
   let rows, err = '';
   const cached = LS('prod2'); let early = false;
-  if (CFG.SHEET_CSV && !P.length && Array.isArray(cached)) { const e0 = toProducts(cached); if (e0.length) { P = e0; applyMode(); applyFlags(); drawChips(); drawList(); mk('ab-list'); bar(); early = true } }   // v36.6: прайс уже сохранён на телефоне — каталог показываем сразу, не дожидаясь сети; свежий прайс догрузится ниже
+  if (CFG.SHEET_CSV && !P.length && Array.isArray(cached)) { const e0 = toProducts(cached); if (e0.length) { P = pxMix(e0, offRaw); applyMode(); applyFlags(); drawChips(); drawList(); mk('ab-list'); bar(); early = true } }   // v36.6: прайс уже сохранён на телефоне — каталог показываем сразу, не дожидаясь сети; свежий прайс догрузится ниже
   if (CFG.SHEET_CSV) {
     try {
       mk('ab-csv0'); const r = await fetch(CFG.SHEET_CSV, { cache: 'no-store' }), t = await r.text(); mk('ab-csv1');
@@ -201,7 +211,7 @@ async function load() {
       LS('prod2', rows);
     } catch (e) { err = e.message == 'Failed to fetch' ? (location.protocol == 'file:' ? 'страница открыта как файл (file://) — браузер блокирует запросы к Google. Откройте сайт по ссылке с хостинга (https://)' : 'браузер не смог загрузить таблицу (адрес страницы: ' + location.origin + '). Возможна блокировка расширением, VPN или встроенным браузером мессенджера — откройте ссылку в Chrome') : e.message; rows = LS('prod2'); }
   }
-  if (!(early && JSON.stringify(rows) === JSON.stringify(cached))) { P = toProducts(rows || LS('prod2') || [[], ...DEMO]); applyMode(); applyFlags(); drawChips(); drawList(); mk('ab-list'); bar() }   // v36.6: прайс не изменился — список не перерисовываем (не сбиваем прокрутку и ввод количества)
+  if (!(early && !px.length && JSON.stringify(rows) === JSON.stringify(cached))) { P = mkP(rows || LS('prod2') || [[], ...DEMO], !err && !!CFG.SHEET_CSV); applyMode(); applyFlags(); drawChips(); drawList(); mk('ab-list'); bar() }   // v36.6: прайс не изменился — список не перерисовываем (не сбиваем прокрутку и ввод количества)
   note(err, !CFG.SHEET_CSV, P.filter(p => !p.pn || !p.pv).map(p => p.n));
   return err;   // v33: загрузочный экран узнаёт, загрузился ли прайс
 }
@@ -241,7 +251,8 @@ function drawList() {
   const bdg = p => p.hot || p.pm ? `<span class="pbg">${p.pm ? '<span class="pmb">Продвигаем</span>' : ''}${p.hot ? '<span class="hb">Ходовой</span>' : ''}</span>` : '';
   const pvl = p => { const x = pv.get(pid(p)); return x ? `<span class="pvl">в прошлый раз: ${qf(x.q)} ${esc(p.u)}, ${fd(isoDay(x.ts))}</span>` : '' };
   el.className = UI.cv == 'list' ? 'lst' : 'grid';   // v30: каталог плиткой (2 в ряд, крупное фото) или списком (одна строка на товар, кнопки 56 px)
-  el.innerHTML = l.map((p, i) => `<article class="pc" style="--i:${Math.min(i, 8)}"><button class="fv${isFav(p) ? ' on' : ''}" data-a="fav" data-id="${esc(pid(p))}" aria-label="В избранное">${ico('star', 18)}</button><button class="ph" data-a="zoom" data-src="${esc(picU(p.f, 'z') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" aria-label="Увеличить фото"><img src="${esc(picU(p.f, 't') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" onerror="imgFb(this)" loading="lazy" decoding="async" alt="">${p.g ? `<span class="tag">${esc(p.g)}</span>` : ''}${bdg(p)}</button><div class="pb"><b>${esc(p.n)}</b>${p.g || p.hot || p.pm ? `<span class="gl">${esc([p.g, p.pm ? 'Продвигаем' : '', p.hot ? 'Ходовой' : ''].filter(Boolean).join(' · '))}</span>` : ''}<span class="pr">${p.pr ? tg(p.pr) : '—'} <small>/ ${esc(p.u)}</small>${noRt(p) && p.pr ? ' <small class="nrt">без ретро</small>' : ''}</span>${pvl(p)}<div class="ctl" data-c="${esc(pid(p))}">${ctl(p)}</div></div></article>`).join('') || `<p class="empty">${cat == FAV ? 'Нажмите ★ на карточке товара — он появится здесь' : 'Ничего не найдено'}</p>`;
+  const adm9 = canP();   // v39: администратор меняет товар прямо в каталоге
+  el.innerHTML = (adm9 ? `<button class="ghost padd" data-a="pnew">${ico('plus', 20)} Добавить товар</button>` : '') + (l.map((p, i) => `<article class="pc" style="--i:${Math.min(i, 8)}"><button class="fv${isFav(p) ? ' on' : ''}" data-a="fav" data-id="${esc(pid(p))}" aria-label="В избранное">${ico('star', 18)}</button><button class="ph" data-a="zoom" data-src="${esc(picU(p.f, 'z') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" aria-label="Увеличить фото"><img src="${esc(picU(p.f, 't') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" onerror="imgFb(this)" loading="lazy" decoding="async" alt="">${p.g ? `<span class="tag">${esc(p.g)}</span>` : ''}${bdg(p)}</button><div class="pb"><b>${esc(p.n)}</b>${p.g || p.hot || p.pm ? `<span class="gl">${esc([p.g, p.pm ? 'Продвигаем' : '', p.hot ? 'Ходовой' : ''].filter(Boolean).join(' · '))}</span>` : ''}<span class="pr">${p.pr ? tg(p.pr) : '—'} <small>/ ${esc(p.u)}</small>${noRt(p) && p.pr ? ' <small class="nrt">без ретро</small>' : ''}</span>${pvl(p)}<div class="ctl" data-c="${esc(pid(p))}">${ctl(p)}</div>${adm9 ? `<button class="lnk ped" data-a="pe" data-id="${esc(pid(p))}">Изменить</button>` : ''}</div></article>`).join('') || `<p class="empty">${cat == FAV ? 'Нажмите ★ на карточке товара — он появится здесь' : 'Ничего не найдено'}</p>`);
   el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); // перезапуск анимации
 }
 const nxQ = (p, d) => { const q = qty(p), s = step(p); return fine(p) ? q + d * s : d > 0 ? Math.floor(q / s + 1e-9) * s + s : Math.ceil(q / s - 1e-9) * s - s };   // v38.3: «+»/«−» ведут на сетку шага («кг» — 0,5, «шт» — целые); 2,3 кг → 2,5 / 2; «г», «гр», «л» — как раньше
@@ -314,7 +325,7 @@ function unsnap(z) { cart = JSON.parse(z.cart); disc = z.disc; eo = z.eo; eob = 
 
 /* ============ 6. ШТОРКА: корзина, история, настройки ============ */
 /* Разделы (нижняя панель): Маршрут / Заявка / История / Профиль (v33: бывшее «Ещё»). Страница раздела открывается поверх каталога; кнопка «Назад» ведёт на уровень выше */
-const TAB = { shops: 'route', rplan: 'route', rall: 'route', shopc: 'route', shop: 'route', shopn: 'route', hist: 'hist', hd: 'hist', hx: 'hist', more: 'more', set: 'more', adm: 'more', dr: 'more', cart: 'main', promo: 'more' };
+const TAB = { shops: 'route', rplan: 'route', rall: 'route', shopc: 'route', shop: 'route', shopn: 'route', hist: 'hist', hd: 'hist', hx: 'hist', more: 'more', set: 'more', adm: 'more', dr: 'more', cart: 'main', promo: 'more', prods: 'more', prod: 'more' };
 const OPEN = new Set();   // v37.8: раскрытые блоки-<details> в списках («Отказались…», «Стоит заехать», «Недавно удалённые») — перерисовка (конец синхронизации, возврат из карточки) не должна их сворачивать
 const dOpen = k => OPEN.has(k) ? ' open' : '';
 document.addEventListener('toggle', e => { const d = e.target, k = d && d.dataset && d.dataset.o; if (!k) return; if (d.open) OPEN.add(k); else OPEN.delete(k) }, true);   // toggle не всплывает — ловим на перехвате
@@ -322,7 +333,7 @@ let RET = null;   // v37.7: откуда открыли карточку маг�
 function cardBack() { const r = RET; RET = null; const y = r ? r.y : 0, fix = () => { const sh = document.getElementById('sheet'); if (sh && y) sh.scrollTop = y };
   if (r && r.v == 'rall') return rgView(false, y); if (r && r.v == 'rplan') { planView(); return fix() } shopsView(); fix() }
 const BACK = { shopc: () => cardBack(), shop: () => shopCard(skey(eSh)), shopn: () => shopsView(), rplan: () => { rtAdd = false; shopsView() }, rall: () => shopsView(), pick: () => pkBack(), hd: () => histView(), hx: () => histView(),
-  set: () => moreView(), promo: () => moreView(), dr: () => moreView(), adm: () => moreView(), cart: () => { closeSheet(); drawList() } };
+  set: () => moreView(), promo: () => moreView(), prods: () => moreView(), prod: () => prodBack(), dr: () => moreView(), adm: () => moreView(), cart: () => { closeSheet(); drawList() } };
 function navSync() { const t = view ? TAB[view] || '' : 'main';
   document.querySelectorAll('.bn button').forEach(b => b.classList.toggle('on', b.dataset.t == t));
   document.body.classList.toggle('lock', (view == 'auth' && needLogin()) || view == 'pend') }   // вход и вопрос «Отправлено?» — без панели разделов
@@ -338,7 +349,7 @@ function moreView() { openSheet('more', 'Профиль'); const shp = document.
   const nq = qN(), card = !CFG.API_URL ? '' : tok && me ? `<div class="pfc"><span class="pfh"><span class="pfa">${esc(me.slice(0, 1).toUpperCase())}</span><span class="pft"><b>${esc(me)}</b><span>${role == 'admin' ? 'Администратор' : 'Торговый'}</span></span><button class="pfx" data-a="out">Выйти</button></span>${d ? `<span class="pfd">Сегодня: <b>${d.done} из ${d.all}</b> ${pl3(d.all, 'точки', 'точек', 'точек')} · <b>${d.n}</b> ${plZ(d.n)} · <em>${tg(d.sum)}</em></span>` : ''}${nq ? `<span class="pfd pfq">Ждут отправки: <b>${nq}</b>. Выйти можно после отправки: эти данные записаны от имени «${esc(me)}».</span>` : ''}</div>`   // v36: «Выйти» — в карточке; отдельного экрана «Профиль» больше нет
     : `<div class="pfc"><span class="pfh"><span class="pfa">${ico('user', 22)}</span><span class="pft"><b>Вход не выполнен</b><span>${qN() ? 'ждут отправки: ' + qN() : 'войдите, чтобы отправлять заявки'}</span></span></span><button class="send acc" data-a="auth">Войти</button></div>`;
   $('#sb').innerHTML = card + `<div class="mtg">${tile('drafts', 'folder', 'Черновики', drafts.length ? 'сохранено: ' + drafts.length : 'пока пусто', 'acc')}${tile('set', 'sliders', 'Настройки', 'города, прайс, данные')}</div>`
-    + (adm2 ? `<div class="pfs"><span>АДМИНИСТРАТОР</span></div><div class="mtg">${tile('adm', 'user', 'Доступ и профили', 'приглашения, роли, проверка', 'adm')}${srvV >= 31 ? tile('promo', 'star', 'Продвигать товары', promoL.length ? 'отмечено: ' + promoL.length : 'ничего не отмечено', 'adm') : ''}</div>` : '')
+    + (adm2 ? `<div class="pfs"><span>АДМИНИСТРАТОР</span></div><div class="mtg">${tile('adm', 'user', 'Доступ и профили', 'приглашения, роли, проверка', 'adm')}${srvV >= 31 ? tile('promo', 'star', 'Продвигать товары', promoL.length ? 'отмечено: ' + promoL.length : 'ничего не отмечено', 'adm') : ''}${canP() ? tile('prods', 'bag', 'Товары и цены', offL.length ? 'снято с продажи: ' + offL.length : 'добавить, изменить, снять', 'adm') : ''}</div>` : '')
     + (standalone ? '' : `<button class="pfi" data-a="inst">${ico('plus', 20)}<span class="mtt"><b>Установить на главный экран</b><span class="m">значок приложения на телефоне</span></span></button>`)
     + `<div class="pff"><span class="pfl"><img src="logo.jpg" alt="Логотип Али-Баба"></span><span class="m">Али-Баба · версия ${VER}</span></div>`;
 }
@@ -459,6 +470,51 @@ function promoList() {
   const row = (k, name, sub, on) => `<div class="rr prr"><div class="rn"><b>${esc(name)}</b>${sub ? `<span class="m">${sub}</span>` : ''}</div><div class="rbs"><button class="rb2 ${on ? 'no' : 'v'}" data-a="prm" data-id="${esc(k)}" data-v="${on ? 0 : 1}">${on ? ico('x', 18) + '<span>Убрать</span>' : ico('star', 18) + '<span>Продвигать</span>'}</button></div></div>`;
   return (L.map(p => row(pid(p), p.n, esc([p.g, p.u].filter(Boolean).join(' · ')) + (p.pc ? ' · отмечен в прайсе' : ''), pr.has(pid(p)))).join('') || '<p class="empty">Ничего не найдено</p>')
     + (lost.length ? '<h3 class="sub">Нет в прайсе (переименован или убран)</h3>' + lost.map(k => row(k, k.split('|')[0], esc(k.split('|').slice(1).join(' · ')), true)).join('') : '') }
+/* v39. Товары и цены (администратор, Code.gs 39): добавить, изменить цены, снять с продажи, вернуть. Пишет сервер сразу в прайс; без связи правка не ставится в очередь — цену меняем только с подтверждением сервера */
+const canP = () => !!(CFG.API_URL && tok && role == 'admin' && srvV >= 39);
+let pdQ = '', pe = null, peBusy = false;   // pe — открытый товар: { k ('' — новый), from: '' (каталог) | 'prods', y }
+const PRF = { exists: 'такой товар уже есть в прайсе (название, граммовка и единица совпадают)', exists_off: 'такой товар есть среди снятых с продажи. Верните его в «Профиль → Товары и цены»', gone: 'товара нет в прайсе: его переименовали или убрали в таблице. Обновите прайс', twice: 'в прайсе две одинаковые строки с этим товаром. Уберите лишнюю в таблице', formula: 'эту цену в таблице считает формула. Измените её в самой таблице',
+  noprice: 'сервер не нашёл лист прайса', pricehead: 'сервер не узнал заголовки прайса (нужны категория, название, граммовка, единица, цена без НДС и с НДС)', invalid: 'проверьте поля' }, PRFF = { n: 'название', c: 'категория', g: 'граммовка', u: 'единица', pn: 'цена без НДС', pv: 'цена с НДС', pt: 'ретро-цена (в прайсе нет такой колонки или число неверное)' };
+const prcT = p => 'без НДС ' + (p.pn ? tg(p.pn) : '—') + ' · с НДС ' + (p.pv ? tg(p.pv) : '—') + (p.pt ? ' · ретро ' + tg(p.pt) : '');
+function prodList() { const q = norm(pdQ), f = L => L.filter(p => norm(p.n).includes(q)).sort((a, b) => a.n.localeCompare(b.n, 'ru')), A = f(P), L = A.slice(0, 80), O = f(offL);
+  const row = (p, bt) => `<div class="rr prr"><div class="rn"><b>${esc(p.n)}</b><span class="m">${esc([p.g, p.u, p.c].filter(Boolean).join(' · '))}</span><span class="m">${prcT(p)}</span></div><div class="rbs">${bt}</div></div>`;
+  return (L.map(p => row(p, `<button class="rb2 no" data-a="pe" data-v="prods" data-id="${esc(pid(p))}">Изменить</button>`)).join('') || '<p class="empty">Ничего не найдено</p>') + (A.length > L.length ? `<p class="m">Показаны первые ${L.length} из ${A.length}: уточните поиск.</p>` : '')
+    + (O.length ? '<h3 class="sub">Сняты с продажи</h3>' + O.map(p => row(p, `<button class="rb2 v" data-a="pon" data-id="${esc(pid(p))}">Вернуть</button>`)).join('') : '') }
+function prodsView() { openSheet('prods', 'Товары и цены');
+  $('#sb').innerHTML = `<button class="ghost" style="margin:0 0 10px" data-a="pnew" data-v="prods">${ico('plus', 20)} Добавить товар</button><input id="pdq" type="search" placeholder="Найти товар" value="${esc(pdQ)}" style="margin-bottom:12px"><div id="pdl">${prodList()}</div>` }
+function prodBack() { const f = pe && pe.from, y = pe && pe.y; pe = null; if (f != 'prods') { closeSheet(); return drawList() } prodsView(); const sh = document.getElementById('sheet'); if (sh && y) sh.scrollTop = y }
+function prodEd(k, from) { const p = k ? P.find(x => pid(x) == k) : null; if (k && !p) return say('Товара уже нет в каталоге. Обновите прайс.');
+  const sh = document.getElementById('sheet'); pe = { k: k || '', from: from || '', y: from && sh ? sh.scrollTop : 0 }; TAB.prod = from ? 'more' : 'main'; openSheet('prod', p ? 'Товар' : 'Новый товар');
+  const nf = (id, t, v, opt) => `<label><b>${t}${opt ? ' <span class="m">— необязательно</span>' : ''}</b><input id="${id}" inputmode="decimal" autocomplete="off" placeholder="₸" value="${v ? String(v).replace('.', ',') : ''}"></label>`, un = [...new Set(['шт', 'кг', 'кор', ...P.map(x => x.u)])], c0 = !p && P.some(x => x.c == cat) ? cat : '';
+  $('#sb').innerHTML = (p ? `<div class="sum pdh9"><b>${esc(p.n)}</b><span class="m">${esc([p.g, p.u, p.c].filter(Boolean).join(' · '))}</span></div>` : '') + `<div class="sum frm">${p ? '' : `<label><b>Название</b><input id="pen" maxlength="150" autocomplete="off" placeholder="Например: Финики в шоколаде"></label><label><b>Категория</b><input id="pec" maxlength="60" list="pecl" autocomplete="off" placeholder="Выберите или впишите" value="${esc(c0)}"><datalist id="pecl">${[...new Set(P.map(x => x.c))].map(c => `<option value="${esc(c)}"></option>`).join('')}</datalist></label><label><b>Граммовка <span class="m">— у весового пусто</span></b><input id="peg" maxlength="40" autocomplete="off" placeholder="Например: 150г"></label><label><b>Единица</b><select id="peu">${un.map(u => `<option>${esc(u)}</option>`).join('')}</select></label>`}
+  ${nf('pnn', 'Цена без НДС', p && p.pn)}${nf('pnv', 'Цена с НДС', p && p.pv)}${hasRt ? nf('pnt', 'Ретро-цена', p && p.pt, true) : ''}</div><p class="m" style="margin:10px 2px">Обе цены вписываются вручную. У остальных ${p ? 'новая цена' : 'товар'} появится через несколько минут: Google обновляет прайс с задержкой.${p ? '' : ' Фото добавляется как раньше — через таблицу.'}</p>
+  <button class="send" data-a="psave">${ico('check', 20)} ${p ? 'Сохранить цены' : 'Добавить товар'}</button>${p ? '<button class="lnk bad clr2" data-a="poff">Снять с продажи</button>' : ''}` }
+function pxPut(r, old) { const p = { ...(old || { f: '', pc: false }), ...r, pr: 0, hot: false, pm: false }, k = pid(p); px = px.filter(x => x.k != k); px.push({ k, p, off: !!r.off, at: Date.now() }); LS('px', px);   // подтверждённая сервером правка — сразу в каталог
+  P = pxMix(P, offL); if (![FAV, HOT, PRV, PRM, 'Все'].includes(cat) && !P.some(x => x.c == cat)) cat = 'Все'; applyMode(); applyFlags(); drawChips(); drawList(); bar() }
+async function pCall(body, old) { // true — сервер записал; иначе объясняет, что не так, и ничего не меняет
+  if (peBusy) return false; peBusy = true; const bt = document.querySelector('[data-a="psave"]'); if (bt) bt.disabled = true;
+  try { const r = await call({ admin: { op: 'price', ...body } }); if (r && r.applied && r.p) { pxPut(r.p, old); return true }
+    if (r && r.reason == 'changed' && r.p) { pxPut(r.p, old); if (view == 'prod' && pe && pe.k) prodEd(pe.k, pe.from); say('Цены этого товара уже изменили в таблице.\nСейчас: ' + prcT(r.p) + '. Проверьте и сохраните ещё раз.'); return false }
+    say('Не сохранено: ' + (PRF[r && r.reason] || (r && r.reason) || 'неизвестный ответ сервера') + (r && r.reason == 'invalid' && r.f ? ' — ' + (PRFF[r.f] || r.f) : '') + '.'); return false }
+  catch (e) { say(e && e.auth ? 'Нужно войти заново.' : 'Нет ответа от сервера: ' + (e && e.message == 'Failed to fetch' ? 'проверьте связь' : e && e.message || 'ошибка') + '.\nПовторите: второй раз товар не добавится.'); return false }
+  finally { peBusy = false; const b2 = document.querySelector('[data-a="psave"]'); if (b2) b2.disabled = false } }
+async function prodSave() { if (!pe || peBusy) return; const g = id => { const e = document.getElementById(id); return e ? String(e.value || '').replace(/\s+/g, ' ').trim() : '' }, bad = id => { const t = g(id); return t && !/^\d[\d ]*([.,]\d{1,2})?$/.test(t) }, k = pe.k, from = pe.from, old = k ? P.find(x => pid(x) == k) : null;
+  if (['pnn', 'pnv', 'pnt'].some(bad)) return say('Цена — только число, например 1500 или 1500,50.');
+  const pr = id => num(g(id).replace(/ /g, '')), pn = pr('pnn'), pv = pr('pnv'), pt = hasRt ? pr('pnt') : 0; if (!(pn > 0) || !(pv > 0)) return say('Укажите обе цены: без НДС и с НДС.');
+  const b = { act: k ? 'edit' : 'add', pn, pv, pt };
+  if (k) { if (!old) return say('Товара уже нет в каталоге. Обновите прайс.'); if (old.pn == pn && old.pv == pv && old.pt == pt) return prodBack(); b.key = k; b.prev = { pn: old.pn, pv: old.pv, pt: old.pt } }
+  else { b.n = g('pen'); b.g = g('peg'); b.u = g('peu') || 'шт'; const c = g('pec'), same = [...new Set(P.map(x => x.c))].find(x => norm(x) == norm(c)); if (!b.n) return say('Впишите название товара.'); if (!c) return say('Выберите категорию.');
+    if (/\|/.test(b.n + b.g) || /^[=+\-@]/.test(b.n) || /^[=+\-@]/.test(b.g) || /^[=+\-@]/.test(c)) return say('Уберите знак «|» и знаки = + − @ в начале.'); b.c = same || c;
+    if (P.some(x => norm(pid(x)) == norm(b.n + '|' + b.g + '|' + b.u))) return say('Такой товар уже есть в каталоге. Чтобы поменять цену, нажмите у него «Изменить».');
+    if (!same && !await ask('Новая категория «' + c + '»?\nВ прайсе такой ещё нет.', 'Создать категорию')) return }
+  const big = old && ['pn', 'pv', 'pt'].filter(f => old[f] > 0 && b[f] > 0 && Math.abs(b[f] / old[f] - 1) > .3).map(f => fm(old[f]) + ' → ' + tg(b[f]));   // защита от лишнего нуля
+  if (big && big.length && !await ask('Цена меняется больше чем на 30 %.\n' + big.join('; ') + '. Всё верно?', 'Да, сохранить')) return;
+  if (pv < pn && !await ask('Цена с НДС меньше цены без НДС.\nВсё верно?', 'Да, сохранить')) return;
+  if (await pCall(b, old)) { if (view == 'prod') { pe = { k, from, y: pe ? pe.y : 0 }; prodBack() } toast(k ? 'Цены сохранены' : 'Товар добавлен') } }
+async function prodOff() { const p = pe && P.find(x => pid(x) == pe.k); if (!p || peBusy) return; const k = pid(p);
+  if (!await ask('Снять «' + p.n + (p.g ? ' ' + p.g : '') + '» с продажи?\nТорговые перестанут видеть товар в каталоге. Старые заявки не изменятся, вернуть можно в «Товары и цены».', 'Снять с продажи', '', true)) return;
+  if (await pCall({ act: 'off', key: k }, p)) { if (view == 'prod') prodBack(); toast('«' + p.n + '» снят с продажи', () => prodOn(k)) } }
+async function prodOn(k) { const p = offL.find(x => pid(x) == k); if (!p) return; if (await pCall({ act: 'on', key: k }, p)) { toast('«' + p.n + '» снова в продаже'); if (view == 'prods') $('#pdl').innerHTML = prodList() } }
 function promoView() { openSheet('promo', 'Продвигать товары');
   $('#sb').innerHTML = `<p class="m" style="margin:0 2px 10px">Отмеченные товары видны всем торговым во вкладке «Продвигать» и с меткой «Продвигаем». Отмечать можно и в колонке «Продвигать» прайса.</p><input id="prq" type="search" placeholder="Найти товар" value="${esc(prQ)}" style="margin-bottom:12px"><div id="prl">${promoList()}</div>` }
 function histDetail(id) { // полная карточка заявки. v33: шапка как у карточки магазина, позиции и итог — как в оформлении
@@ -649,7 +705,8 @@ async function sync() { // отправляет накопленные заяв�
     if (srvV >= 31 && bf && migrate31()) again = true;
     if (Array.isArray(d.rd)) { RDS = d.rd.filter(r => r && typeof r.d == 'string' && typeof r.sid == 'string' && typeof r.tr == 'string').map(r => ({ d: r.d, tr: r.tr, sid: r.sid, on: !!r.on, at: nz(r.at), by: String(r.by || '') })); LS('rds', RDS) }   // v35: маршрут на день
     if (srvV >= 35 && migRd()) again = true;
-    if (d.cfg && typeof d.cfg.share == 'boolean') { cfgShare = d.cfg.share; LS('cfgsh', cfgShare) } rgC = {};   // v35: «Общий маршрут» открыт торговым; данные дней — заново                                // v31: дни маршрута и режимы цен, заданные на телефоне, — один раз на сервер
+    if (d.cfg && typeof d.cfg.share == 'boolean') { cfgShare = d.cfg.share; LS('cfgsh', cfgShare) } if (d.cfg && nz(d.cfg.pver) > nz(LS('pver'))) { const v9 = nz(d.cfg.pver); load().then(er => { if (!er && Date.now() - v9 > 9e5) LS('pver', v9) }) } rgC = {};   // v39: прайс меняли из приложения — перечитываем его; первые 15 минут — при каждом обновлении данных: CSV от Google отстаёт
+      // v35: «Общий маршрут» открыт торговым; данные дней — заново                                // v31: дни маршрута и режимы цен, заданные на телефоне, — один раз на сервер
     syncWarn = false; delok = delok.filter(o => { const sv = sh.find(x => x.id == o.id); if (!sv) return false;   // подтверждение удаления / возврата выгрузкой
       if (!!sv.del == !!o.del) return false; syncWarn = true; return Date.now() - o.t < 6e5 });                      // не совпало: сервер не применил — предупреждаем, пока не истёк срок
     LS('delok', delok); shist = sh; LS('trs', trs); LS('base', base); LS('shist', shist); shops();
@@ -1512,6 +1569,10 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
     toast(act == 'take' ? 'Точка закреплена за вами' : act == 'release' ? 'Точка свободна' : 'Точка передана: ' + nm); void prev }
   else if (a == 'geo') geoSave(cSh)
   else if (a == 'geodel') geoDel(cSh)
+  else if (a == 'prods') prodsView()
+  else if (a == 'pnew') { if (canP()) prodEd('', v) }
+  else if (a == 'pe') { if (canP()) prodEd(id, v) }
+  else if (a == 'psave') prodSave(); else if (a == 'poff') prodOff(); else if (a == 'pon') prodOn(id)
   else if (a == 'promo') promoView()
   else if (a == 'prm') { if (prBusy || role != 'admin' || !id) return; prBusy = true;
     try { const r = await call({ admin: { op: 'promo', key: id, on: v == '1' } }); if (r && Array.isArray(r.promo)) { promoL = r.promo.map(String); LS('promo', promoL); applyFlags(); drawChips(); toast(v == '1' ? 'Товар продвигается' : 'Отметка снята') } else say('Не сохранилось: ' + (FAILR[r && r.reason] || (r && r.reason) || 'ошибка')) }
@@ -1647,7 +1708,7 @@ document.addEventListener('change', e => { const t = e.target;
   else if (t.id == 'impf') importBackup(t.files[0]); });
 document.addEventListener('toggle', e => { const d = e.target; if (!d || !d.matches || !d.matches('details.cs') || !d.dataset || !d.dataset.s) return;   // v30: раскрытые разделы карточки запоминаются (раньше сворачивались при любом нажатии внутри)
   const k = d.dataset.s == 'rt' ? 'rt0' : d.dataset.s, on = d.dataset.s == 'rt' ? !d.open : d.open; if (on) cOpen.add(k); else cOpen.delete(k); LS('copen', [...cOpen]) }, true);   // v37.4: «В маршрут» раскрыт, пока сам не свернёшь (запоминается как «rt0»)
-document.addEventListener('input', e => { if (e.target.id == 'shq') { shQ = e.target.value; if (view == 'rplan') drawWeekAdd(); else drawShops() } else if (e.target.id == 'prq') { prQ = e.target.value; $('#prl').innerHTML = promoList() } });
+document.addEventListener('input', e => { if (e.target.id == 'shq') { shQ = e.target.value; if (view == 'rplan') drawWeekAdd(); else drawShops() } else if (e.target.id == 'prq') { prQ = e.target.value; $('#prl').innerHTML = promoList() } else if (e.target.id == 'pdq') { pdQ = e.target.value; $('#pdl').innerHTML = prodList() } });
 $('#q').oninput = e => { Q = e.target.value.toLowerCase(); drawList() };
 ['d', 's', 'a'].forEach(k => $('#' + k).addEventListener('change', e => { if (k == 'd') { pickD(e.target.value); $('#d').value = H.d; drawD(); drawHf(); return save() } H[k] = e.target.value;
   if (k == 's') { // название магазина приводим к записи из общей базы (сначала тот же город), подставляем город, адрес и ID

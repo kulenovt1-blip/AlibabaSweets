@@ -678,3 +678,6 @@ button.pfc:active{transform:none;opacity:.92}
 .rtc.on i{background:var(--ink);border-color:var(--ink)}.rtc.on i::after{content:"";position:absolute;left:4px;top:0;width:5px;height:10px;border:solid var(--bg);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .vatb .seg.rts button{min-height:46px;font-size:calc(16px*var(--fz))}.vatb .seg.rts button.on{background:var(--accent);color:var(--on-accent)}
 .nrt{display:inline-block;margin-left:4px;padding:1px 7px;border-radius:8px;background:var(--accent-tint);color:var(--ink);font-weight:700;font-size:calc(12px*var(--fz))}
+/* v39: товары прайса (администратор) */
+.padd{grid-column:1/-1;margin:0;min-height:48px;font-size:calc(16px*var(--fz))}.ped{align-self:flex-start;min-height:44px;padding:0}
+.pdh9{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}.pdh9 b{font-size:calc(20px*var(--fz));font-weight:800;line-height:1.2;overflow-wrap:anywhere}.prr .rn .m{display:block}

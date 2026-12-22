@@ -42,13 +42,14 @@
  *  • Все операции идут по постоянному ID события и безопасны при повторной отправке.
  *  • Сводка магазина (посл. заказ / посл. визит) всегда ПЕРЕСЧИТЫВАЕТСЯ из записей (recalcShops), а не «двигается» инкрементом.
  *  • Сверка старых данных: reconcileDryRun() (ничего не меняет, пишет отчёт в лист «Сверка») и reconcileApply() (после просмотра отчёта). */
-const SRV = 38;           // версия серверной части (видна в «Настройки → Служебная информация»)
+const SRV = 39;           // версия серверной части (видна в «Настройки → Служебная информация»)
 const SHOP_HEAD = ['Магазин', 'Город', 'Адрес', 'ID', 'Статус', 'Заметка', 'Кем (статус)', 'Когда (статус, мс)', 'Контакт', 'Телефон', 'Район', 'Посл. заказ (мс)', 'Посл. визит (мс)', 'Итог визита', 'Кем (визит)', 'Тип', 'План визита (мс)', 'Открытый вопрос',
   'Дни маршрута', 'Ответственный', 'Цены (НДС)', 'Широта', 'Долгота', 'Точность места, м', 'Место: кем', 'Место: когда',   // v31: колонки S–Z
   'Юрлицо', 'Заметки'];   // v35: AB — постоянные заметки о точке   // v33: колонка AA — ИП / ТОО точки (только название; в текст заявки не идёт)
 const SHOP_OLD = 18;                     // колонки A–R были до v31; S–Z сервер проверяет: если они заняты чем-то своим, останавливается, а не пишет поверх
 const PROMO_HEAD = ['Товар', 'Кто', 'Когда'];   // v31: лист «Продвигать» — товары, которые отметил администратор (ключ: название|граммовка|единица, как в приложении)
 const ORD_HEAD = ['Время', 'ID', 'Торговый', 'Дата', 'Город', 'Магазин', 'Адрес', 'Режим цен', 'Скидка %', 'Итого', 'Текст', 'JSON', 'Удалена', 'Удалена (мс)', 'ID магазина', 'Оформлена (мс)'];
+const PRICE_GID = 928244906;               // v39: лист прайса — тот, что опубликован как CSV (число gid из ссылки CFG.SHEET_CSV в app.js; в копии таблицы оно такое же)
 const RD_HEAD = ['Дата', 'Торговый', 'ID магазина', 'Магазин', 'Действие', 'Кто', 'Когда (мс)', 'ID операции'];   // v35: разовые правки маршрута на день (общие, видны торговому на любом телефоне; администратор составляет за торговых). Действие: + добавить, − убрать
 const JR_HEAD = ['Время', 'ID', 'Магазин', 'ID магазина', 'Торговый', 'Тип', 'Значение', 'Заметка', 'Время (мс)', 'Состояние', 'Изменил', 'Изменено (мс)', 'История изменений (JSON)', 'ID заявки'];
 const TR_HEAD = ['Имя', 'Роль', 'Версия доступа', 'Пароль (хеш)', 'Приглашение (хеш)', 'Приглашение до (мс)', 'Доступ', 'Последний вход (мс)'];
@@ -157,7 +158,7 @@ function readOp(d, ctx) {                 // торговые, магазины,
   const traders = readTraders().map(x => x.n), ag = agg(), shops = ensureIds().map(x => { const o = pub(x), l = ag.lm[x.id]; if (l) { o.lm = l[0]; o.lmt = l[1]; o.lr = l[2] ? 1 : 0 } return o });   // lm — режим цен последней заявки в точку (по всем торговым)
   // окно: заявки всех торговых за 7 дней + свои (и заявки без торгового — только для просмотра) за 30 дней; остальное приложение запрашивает по дню (q=range)
   const hist = ordersIn(now - 30 * D, now + D, undo, now).filter(o => (+o.ts || 0) >= now - 7 * D || !o.trader || same(o.trader, user));
-  return { srv: SRV, me: meOut, traders, shops, rcp: recipients(), hist: hist.reverse(), hot: ag.hot, reasons: ag.reasons, promo: readPromo().map(x => x.k), rd: routeDays(ctx, now), cfg: { share: shareRoute() } };   // v35: rd — маршрут на день; cfg.share — «Общий маршрут» открыт торговым   // v35: rd — маршрут на день
+  return { srv: SRV, me: meOut, traders, shops, rcp: recipients(), hist: hist.reverse(), hot: ag.hot, reasons: ag.reasons, promo: readPromo().map(x => x.k), rd: routeDays(ctx, now), cfg: { share: shareRoute(), pver: +props().getProperty('PRICE_V') || 0 } };   // v35: rd — маршрут на день; cfg.share — «Общий маршрут» открыт торговым   // v35: rd — маршрут на день
 }
 const isD = v => Object.prototype.toString.call(v) === '[object Date]', ms = v => isD(v) ? v.getTime() : (+v || 0);
 function ordersIn(from, to, undo, now) { // заявки, созданные в [from, to). Читаем только нужный участок листа, а не всё подряд
@@ -406,6 +407,7 @@ function adminOp(a, ctx) {                // всё административн
     return withLock(() => { const s = promoSheet(), L = readPromo(), has = L.filter(x => x.k == k);
       if (a.on) { if (!has.length) ap(s, [k, me, new Date(now)]) } else has.map(x => x.r).sort((p, q) => q - p).forEach(r => s.deleteRow(r));
       return yes({ promo: readPromo().map(x => x.k) }) }) }
+  if (a.op == 'price') return withLock(() => priceOp(a, me));   // v39: товары прайса — добавить, снять с продажи, вернуть, изменить цены
   if (a.op == 'ownersDry') return Object.assign({ ok: 1 }, ownersReport());
   if (a.op == 'ownersApply') return withLock(() => ownersApply(a, me));
   if (a.op == 'recDry' || a.op == 'recApply') { const apply = a.op == 'recApply'; if (apply && a.confirm !== true) return no('confirm');   // сверка старых данных — то же, что в меню таблицы
@@ -862,6 +864,62 @@ function myVisit(sid, name, who) {       // время последнего де
 /* ---------- v31: «Продвигать», сводки для каталога и итоги ---------- */
 const promoSheet = () => ensureHead(sh('Продвигать'), PROMO_HEAD);
 function readPromo() { const s = SpreadsheetApp.getActive().getSheetByName('Продвигать'); if (!s) return []; const n = s.getLastRow(); if (n < 2) return []; return s.getRange(2, 1, n - 1, 1).getValues().map((r, i) => ({ r: i + 2, k: T(r[0]) })).filter(x => x.k) }   // чтение листа не создаёт: его создаёт первая отметка администратора (под блокировкой)
+/* ---------- v39: товары прайса из приложения (только администратор) ----------
+ * Пишем точечно: одна операция — одна строка прайса; чужие ячейки, формулы и порядок строк не трогаем, строки не удаляем.
+ * «Снят» — отдельная колонка (создаётся при первом снятии справа от данных): строка остаётся, приложение её не показывает.
+ * Колонки ищутся по заголовкам так же, как в приложении (colMap); не нашли — ничего не пишем.
+ * Прежние цены и состояние пишутся в журнал «Визиты» (тип admin_price): по нему правку можно вернуть вручную. */
+const pNum = v => parseFloat(String(v).replace(/[^\d.,-]/g, '').replace(',', '.')) || 0;   // то же, что num() в app.js
+const pOff = v => !/^(|нет|no|0|-|false|ложь)$/i.test(T(v));
+function priceRead() {
+  const s = SpreadsheetApp.getActive().getSheets().filter(x => x.getSheetId() == PRICE_GID)[0]; if (!s) return { err: 'noprice' };
+  const n = s.getLastRow(), w = s.getLastColumn(); if (n < 1 || w < 2) return { err: 'noprice' };
+  const v = s.getRange(1, 1, n, w).getDisplayValues(), h = v[0].map(x => String(x).toLowerCase()), f = re => h.findIndex(x => re.test(x));   // видимые значения — те же, что уходят в CSV: ключи совпадают с приложением
+  const m = { c: f(/катег/), n: f(/назв/), g: f(/грам|фасов/), u: f(/един/), off: f(/^\s*снят/), pn: -1, pv: -1, pt: -1 };
+  h.forEach((x, i) => { if (/ретро/.test(x)) m.pt = i; else if (/ндс/.test(x)) { if (/без/.test(x)) m.pn = i; else m.pv = i } else if (/^цена/.test(x) && m.pn < 0) m.pn = i });
+  if ([m.c, m.n, m.g, m.u, m.pn, m.pv].some(i => i < 0)) return { err: 'pricehead' };
+  const at = (x, i) => i >= 0 ? T(x[i]) : '';
+  const L = v.slice(1).map((x, i) => ({ r: i + 2, c: at(x, m.c) || 'Прочее', n: at(x, m.n), g: at(x, m.g), u: at(x, m.u) || 'шт', pn: pNum(at(x, m.pn)), pv: pNum(at(x, m.pv)), pt: pNum(at(x, m.pt)), off: pOff(at(x, m.off)) })).filter(x => x.n);
+  L.forEach(x => { x.k = x.n + '|' + x.g + '|' + x.u }); return { s, n, w, m, L };
+}
+const pNorm = k => T(k).toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').replace(/ ?\| ?/g, '|');
+const pPub = x => ({ c: x.c, n: x.n, g: x.g, u: x.u, pn: x.pn, pv: x.pv, pt: x.pt, off: !!x.off });
+const pTxt = x => 'без НДС ' + x.pn + ', с НДС ' + x.pv + ', ретро ' + (x.pt || '—');
+function pFormula(P, col, row) {         // цену, которую считает формула, не перезаписываем: своя формула в ячейке или ARRAYFORMULA на всю колонку
+  const F = P.s.getRange(1, col + 1, P.n, 1).getFormulas().map(x => String(x[0] || '')); return !!(row && F[row - 1]) || F.some(x => /array|\{|query|import|filter|sort|unique/i.test(x));
+}
+function priceOp(a, me) {                // act: add | edit | off | on
+  const P = priceRead(); if (P.err) return no(P.err); const m = P.m, s = P.s; if (pFormula(P, m.n)) return no('formula');   // прайс целиком собран формулой (IMPORTRANGE, QUERY…) — писать в него нельзя
+  const done = (x, note) => { audit(me, 'admin_price', x.k, note); const v = Date.now(); props().setProperty('PRICE_V', String(v)); SpreadsheetApp.flush(); return yes({ p: pPub(x), pver: v }) };
+  const price = v => v == null || v === '' ? 0 : (rng(v, 0, 1e7) ? Math.round(+v * 100) / 100 : null);
+  const pn = price(a.pn), pv = price(a.pv), pt = price(a.pt), PC = [['pn', pn], ['pv', pv], ['pt', pt]];
+  if (a.act == 'add' || a.act == 'edit') { for (const [f, v] of PC) if (v === null || (f != 'pt' && !v)) return no('invalid', f); if (pt && m.pt < 0) return no('invalid', 'pt') }   // обе цены обязательны и вводятся человеком: цена с НДС по формуле не считается
+  if (a.act == 'add') {
+    const c = str(a.c, 60), n = str(a.n, 150), g = str(a.g, 40), u = str(a.u, 20);
+    if (!n || dng(n) || /\|/.test(n)) return no('invalid', 'n'); if (!c || dng(c)) return no('invalid', 'c'); if (g === null || dng(g) || /\|/.test(g)) return no('invalid', 'g'); if (!u || dng(u) || /\|/.test(u)) return no('invalid', 'u');
+    const x = { c, n, g, u, pn, pv, pt, off: false }; x.k = n + '|' + g + '|' + u; const D = P.L.filter(y => pNorm(y.k) == pNorm(x.k)), on = D.filter(y => !y.off)[0];
+    if (on) return on.k == x.k && on.pn == pn && on.pv == pv && on.pt == pt ? yes({ p: pPub(on), dup: true }) : no('exists');   // повтор того же запроса (ответ потерялся) — не ошибка и не вторая строка
+    if (D.length) return no('exists_off');
+    if (PC.some(([f, v]) => v && pFormula(P, m[f]))) return no('formula');
+    const r = P.n + 1; if (r > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), 1);
+    [['c', c], ['n', n], ['g', g], ['u', u]].forEach(([f, v]) => { if (v) s.getRange(r, m[f] + 1).setNumberFormats([['@']]).setValue(v) });   // текстовый формат: «1-2» не станет датой, а «0,5» — числом
+    PC.forEach(([f, v]) => { if (v) s.getRange(r, m[f] + 1).setValue(v) });
+    return done(x, 'добавлен: ' + pTxt(x) + ', категория ' + c) }
+  const key = str(a.key, 250); if (!key) return no('invalid', 'key');
+  const D = P.L.filter(x => x.k == key), on = D.filter(x => !x.off), off = D.filter(x => x.off); if (!D.length) return no('gone');
+  if (a.act == 'off') { if (!on.length) return yes({ p: pPub(off[0]), dup: true });
+    let col = m.off; if (col < 0) { col = P.w; if (col + 1 > s.getMaxColumns()) s.insertColumnsAfter(s.getMaxColumns(), 1); s.getRange(1, col + 1).setValue('Снят') }
+    const d = 'да, ' + Utilities.formatDate(new Date(), SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'dd.MM.yyyy');   // имени здесь нет: прайс опубликован; кто снял — в журнале
+    on.forEach(x => s.getRange(x.r, col + 1).setValue(d)); return done(Object.assign({}, on[0], { off: true }), 'снят с продажи: ' + pTxt(on[0])) }
+  if (a.act == 'on') { if (!off.length) return yes({ p: pPub(on[0]), dup: true }); if (on.length) return no('exists');
+    off.forEach(x => s.getRange(x.r, m.off + 1).setValue('')); return done(Object.assign({}, off[0], { off: false }), 'возвращён в продажу: ' + pTxt(off[0])) }
+  if (a.act == 'edit') { if (!on.length) return no('gone'); if (on.length > 1) return no('twice'); const x = on[0], y = Object.assign({}, x, { pn, pv, pt }), w = a.prev || {};
+    const ch = PC.filter(([f, v]) => v != x[f]); if (!ch.length) return yes({ p: pPub(x), dup: true });
+    if (['pn', 'pv', 'pt'].some(f => (+w[f] || 0) != x[f])) return Object.assign(no('changed'), { p: pPub(x) });   // цену тем временем изменили в таблице — не затираем
+    if (ch.some(([f]) => pFormula(P, m[f], x.r))) return no('formula');
+    ch.forEach(([f, v]) => s.getRange(x.r, m[f] + 1).setValue(v || '')); return done(y, 'цены: было ' + pTxt(x) + '; стало ' + pTxt(y)) }
+  return { error: 'action' };
+}
 const cache = () => { try { return CacheService.getScriptCache() } catch (_) { return null } };
 function cGet(k) { const c = cache(); if (!c) return null; try { const v = c.get(k); return v ? JSON.parse(v) : null } catch (_) { return null } }
 function cPut(k, v) { const c = cache(); if (!c) return; try { const t = JSON.stringify(v); if (t.length < 90000) c.put(k, t, CACHE_S) } catch (_) {} }

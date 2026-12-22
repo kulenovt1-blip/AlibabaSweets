@@ -19,7 +19,7 @@ const DEMO = [['Финики','Финики FINDI caramel','150г','1704','1976'
 
 /* ============ 2. ХЕЛПЕРЫ И СОСТОЯНИЕ ============ */
 /* Версия сборки: должна совпадать с <meta name="ver"> в index.html. Если файлы на хостинге разных версий — покажем красную плашку. */
-const VER = '38.3';
+const VER = '38.4';
 const NEED = 36;   // нужная версия Code.gs на сервере
 { const m = document.querySelector('meta[name=ver]');
   if (!m || m.content != VER) document.body.insertAdjacentHTML('afterbegin', '<div style="background:#C82B27;color:#fff;padding:12px;font-weight:800">Файлы сайта разных версий. Загрузите ВСЕ файлы из архива заново (index.html, styles.css, app.js, sw.js) и обновите страницу дважды.</div>') }
@@ -132,8 +132,19 @@ const frac = p => fine(p) || kgU(p);   // v38.3: дробное разрешен
 const QMAX = 1e5, DMAX = 50, DASK = 20;   // v36.3: границы как у сервера (количество ≤ 100 000); скидка до 50 %, выше 20 % — переспросить при отправке
 const qty = p => cart[pid(p)]?.q || 0;
 const price = p => cart[pid(p)]?.p ?? p.pr;
-const find = id => P.find(p => pid(p) == id);
-const lines = () => P.filter(p => qty(p) > 0);
+/* v38.4: товара больше нет в прайсе (снят, переименован, сменилась граммовка или единица — изменился ключ).
+   В правке заявки он остаётся позицией по цене самой заявки (ghosts): раньше позиция молча пропадала вместе с суммой.
+   В новой заявке, повторе и черновике цены у такого товара нет: в заявку он не входит, но приложение говорит об этом (lost) */
+let eit = LS('eit');   // позиции заявки, которую сейчас правят: { id, m, rt, items }
+const ghosts = () => { if (!eo || !eit || eit.id != eo || !Array.isArray(eit.items)) return []; const have = new Set(P.map(pid));
+  return eit.items.filter(x => x && x.n && !have.has(pid({ n: x.n, g: x.g || '', u: x.u || '' }))).map(x => { const g = { c: '', n: x.n, g: x.g || '', u: x.u || '', f: '', pn: 0, pv: 0, pt: 0, hot: false, pm: false, gone: true }, b = nz(x.o ?? x.p);
+    if (eit.m != 'vat') g.pn = b; else if (eit.rt && !x.nr) g.pt = b; else g.pv = b;   // цена известна только в том режиме, в котором заявку оформили
+    g.pr = S.mode == 'vat' ? (g.pt > 0 && (rtOn() || !retroOK()) ? g.pt : g.pv) : g.pn; return g }) };
+const find = id => P.find(p => pid(p) == id) || ghosts().find(p => pid(p) == id);
+const lines = () => [...P, ...ghosts()].filter(p => qty(p) > 0);
+const lost = () => P.length ? Object.keys(cart).filter(k => nz(cart[k]?.q) > 0 && !find(k)) : [];   // прайс ещё не загружен — судить рано
+const lostT = L => L.map(k => { const [n, g] = k.split('|'); return n + (g ? ' (' + g + ')' : '') + ' × ' + qf(cart[k].q) }).join(', ');
+const lostSay = () => { const L = lost(); if (L.length) say('Нет в прайсе: ' + lostT(L) + '\nВ заявку ' + (L.length > 1 ? 'эти товары не войдут' : 'этот товар не войдёт') + '. Если название изменилось, добавьте товар заново из каталога.') };
 const total = () => Math.round(lines().reduce((s, p) => s + price(p) * qty(p), 0));
 const final = () => Math.round(total() * (1 - disc / 100));
 const save = () => { if (!Object.keys(cart).length) msw = ''; if (!eo) eob = null; LS('cart', cart); LS('disc', disc); LS('hdr', H); LS('eo', eo); LS('eob', eob); LS('msw', msw) };   // корзина пуста — отметка «режим переключали» больше не нужна
@@ -243,8 +254,8 @@ function setQ(p, v) {
   if (view == 'cart') cartView();
 }
 function bar(bump) {
-  const n = lines().length; $('#clr').hidden = !n; $('#bar').classList.toggle('off', !n || view != '' && view != undefined && document.body.classList.contains('sh'));
-  $('#bn').innerHTML = ico('bag', 24) + `<span class="bt"><small>${n} ${pl3(n, 'позиция', 'позиции', 'позиций')}</small><b>${tg(final())}</b></span>`; $('#bs').innerHTML = '<span>' + (eo ? 'К правке' : 'Оформить') + '</span>' + ico('chev', 18);   // v33: полоса заявки — сумма крупно, «Оформить» жёлтой кнопкой
+  const n = lines().length, ls = lost().length; $('#clr').hidden = !n && !ls; $('#bar').classList.toggle('off', !n && !ls || view != '' && view != undefined && document.body.classList.contains('sh'));
+  $('#bn').innerHTML = ico('bag', 24) + `<span class="bt"><small>${n} ${pl3(n, 'позиция', 'позиции', 'позиций')}${ls ? ' · нет в прайсе: ' + ls : ''}</small><b>${tg(final())}</b></span>`; $('#bs').innerHTML = '<span>' + (eo ? 'К правке' : 'Оформить') + '</span>' + ico('chev', 18);   // v33: полоса заявки — сумма крупно, «Оформить» жёлтой кнопкой
   if (bump) { const b = $('#bar'); b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump') }
 }
 
@@ -298,8 +309,8 @@ function say(m) { return dlgShow(String(m), [{ t: 'Понятно', c: 'ok' }]) 
 function ask(m, yes, no, danger) { return dlgShow(String(m), [{ t: no || 'Отмена', c: 'no' }, { t: yes || 'Да', c: danger ? 'ok bad' : 'ok' }]).then(i => i == 1) }
 function askVat(m, send, sw) { return dlgShow(String(m), [{ t: sw, c: 'no' }, { t: send, c: 'ok acc', i: 'send' }, { t: 'Вернуться к заявке', c: 'q' }], '', -1).then(i => i == 1 ? 'send' : i == 0 ? 'switch' : 'back') }   // вопрос о режиме цен: «Отправить …» / «Переключить на …» / «Вернуться к заявке» (v33, DECISIONS п. 50; то же, что «назад» телефона) — ничего не меняя
 function askText(m, ph) { return dlgShow(String(m), [{ t: 'Отмена', c: 'no' }, { t: 'Добавить', c: 'ok' }], ph || ' ') }
-const snap = () => ({ cart: JSON.stringify(cart), disc, eo, eob, msw, H: JSON.stringify(H) });   // снимок заявки для отмены
-function unsnap(z) { cart = JSON.parse(z.cart); disc = z.disc; eo = z.eo; eob = z.eob == null ? null : z.eob; msw = z.msw || ''; H = JSON.parse(z.H); save(); fill(); bar(); drawList(); if (view == 'cart') cartView() }
+const snap = () => ({ cart: JSON.stringify(cart), disc, eo, eob, eit, msw, H: JSON.stringify(H) });   // снимок заявки для отмены
+function unsnap(z) { cart = JSON.parse(z.cart); disc = z.disc; eo = z.eo; eob = z.eob == null ? null : z.eob; eit = z.eit || null; LS('eit', eit); msw = z.msw || ''; H = JSON.parse(z.H); save(); fill(); bar(); drawList(); if (view == 'cart') cartView() }
 
 /* ============ 6. ШТОРКА: корзина, история, настройки ============ */
 /* Разделы (нижняя панель): Маршрут / Заявка / История / Профиль (v33: бывшее «Ещё»). Страница раздела открывается поверх каталога; кнопка «Назад» ведёт на уровень выше */
@@ -353,15 +364,15 @@ function vatBar() { // v33: режим цен — переключатель н�
 let tOpen = false;   // v34: раскрыть «Время заявки» один раз (после вопроса о прошедшей поставке)
 function cartView() { // v30: оформление по порядку — режим цен, магазин и дата, позиции, скидка и итог, время заявки, отправка. v33: вид — макет «Оформление заявки»
   if (view != 'cart') openSheet('cart', 'Ваша заявка'); const sh = document.getElementById('sheet'); if (sh) sh.classList.add('tl0');   // v33: заголовок крупно в странице, сверху только «К каталогу»
-  const L = lines();
-  if (!L.length) { $('#sb').innerHTML = `<div class="empt">${ico('bag', 40)}<b>Заявка пуста</b><p class="m">Добавьте товары из каталога.</p></div><button class="send" data-a="nmain">К каталогу</button>`; return }
+  const L = lines(), ls = lost(), lsB = ls.length ? `<div class="sw q ckeo"><b>Нет в прайсе, в заявку не ${ls.length > 1 ? 'войдут' : 'войдёт'}</b><span>${esc(lostT(ls))}. Если название изменилось, добавьте товар заново из каталога.</span><button class="ghost" data-a="lrm">Убрать из заявки</button></div>` : '';   // v38.4
+  if (!L.length) { $('#sb').innerHTML = lsB + `<div class="empt">${ico('bag', 40)}<b>Заявка пуста</b><p class="m">Добавьте товары из каталога.</p></div><button class="send" data-a="nmain">К каталогу</button>`; return }
   const eoo = eo && histById(eo), banner = eo ? `<div class="sw q ckeo"><b>Правка заявки «${esc(eoo ? eoo.h.s : '')}»${eoo ? ' от ' + ft(eoo.ts) : ''}</b><span>Старая версия будет заменена.</span><button class="ghost" data-a="eoc">Отменить правку</button></div>` : '';
   const who = H.s ? `<div class="ckh"><div class="ckt"><small>МАГАЗИН</small><b>${esc(H.s)}</b>${H.a || H.c ? `<span class="m">${esc(H.a || H.c)}</span>` : ''}</div><button class="ocb" data-a="ochg">Сменить</button></div>`
     : `<div class="ckt"><small>МАГАЗИН</small><div class="sw bad">Магазин не указан</div><button class="ghost" data-a="ochg">Указать магазин</button></div>`;
   const dBlock = `<div class="sum ck">${who}<label class="ckd"><b class="ckl">Дата поставки</b><span class="ckdv"><span>${esc(fdw(H.d))}</span>${ico('cal', 20)}<input type="date" id="cd" min="${eo ? '' : minD()}" value="${esc(H.d || '')}" aria-label="Дата поставки"></span></label>${!H.dm && H.t > 0 ? '<p class="m ckdh">Поставка пересчитана от даты заявки</p>' : ''}</div>`;
   const items = L.map(p => { const id = esc(pid(p)), n = price(p), ch = n != p.pr;   // v37.7: ручной правки цены больше нет; «цена изменена» и «Вернуть цену» остались только для старой заявки с ручной ценой при её правке
     const pr = ch ? `<span class="ipc"><s>${fm(p.pr)}</s><b>${tg(n)} / ${esc(p.u)}</b></span><small class="m">цена изменена</small>`
-      : `<span class="m">${p.g ? esc(p.g) + ' · ' : ''}${tg(n)} / ${esc(p.u)}${noRt(p) ? ' · без ретро' : ''}</span>`;
+      : `<span class="m">${p.g ? esc(p.g) + ' · ' : ''}${tg(n)} / ${esc(p.u)}${noRt(p) ? ' · без ретро' : ''}</span>${p.gone ? '<small class="m">нет в прайсе, цена из заявки</small>' : ''}`;
     return `<div class="it"><div class="ckr"><img src="${esc(picU(p.f, 't') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" onerror="imgFb(this)" decoding="async" alt=""><div class="in"><b>${esc(p.n)}</b>${pr}</div><b class="ls">${tg(Math.round(n * qty(p)))}</b></div>
     <div class="cka"><div class="st"><button data-a="m" data-id="${id}" aria-label="Меньше">−</button><input data-q="${id}" inputmode="${frac(p) ? 'decimal' : 'numeric'}" value="${qf(qty(p))}" aria-label="Количество"><button data-a="p" data-id="${id}" aria-label="Больше">+</button></div>${p.u ? `<span class="cku">${esc(p.u)}</span>` : ''}<span class="sp"></span>${ch ? `<button class="lnk" data-a="reset" data-id="${id}">Вернуть цену</button>` : ''}<button class="lnk bad" data-a="rm" data-id="${id}">Убрать</button></div></div>`; }).join('');
   const sum = `<div class="sum cks"><b>Скидка на весь чек</b><div class="dc">${[0, 3, 5, 10].map(x => `<button data-a="disc" data-v="${x}" class="${disc == x ? 'on' : ''}">${x ? x + '%' : 'Нет'}</button>`).join('')}<input id="dc" inputmode="decimal" placeholder="свой" value="${[0, 3, 5, 10].includes(disc) ? '' : disc}" aria-label="Своя скидка, %"></div>
@@ -370,7 +381,7 @@ function cartView() { // v30: оформление по порядку — ре�
     if (!asOpen && norm(cur) == norm(me)) return `<div class="asl"><span class="m">От имени: <b>${esc(cur)} (я)</b></span><button class="lnk" data-a="asop">изменить</button></div>`;
     return `<div class="sum ck cas"><label class="ckd"><b class="ckl">От имени</b><select id="cas" aria-label="От имени торгового">${names.map(n => `<option value="${esc(n)}" ${n == cur ? 'selected' : ''}>${esc(n)}${n == me ? ' (я)' : ''}</option>`).join('')}</select></label>${norm(cur) != norm(me) ? `<p class="m ckdh">Заявка засчитается торговому «${esc(cur)}»; в журнале будет видно, что оформили вы</p>` : ''}</div>` })() : '';
   const tBlock = `<details class="sc ck"${H.t > 0 || tOpen ? ' open' : ''}><summary>${ico('clock', 22)}<span class="cst">Время заявки<small class="m">${H.t > 0 ? 'указано вручную: ' + ft(H.t) : 'сейчас · менять, если приняли раньше'}</small></span></summary><input type="datetime-local" id="ots" max="${dtl(Date.now())}" value="${dtl(H.t > 0 ? H.t : Date.now())}"><p class="m" style="margin:6px 0 10px">Меняйте, только если заявку приняли раньше, а вносите сейчас.</p></details>`;
-  $('#sb').innerHTML = `<h3 class="ckhd">Ваша заявка</h3><p class="m ckc">${L.length} ${pl3(L.length, 'позиция', 'позиции', 'позиций')}</p>` + vatBar() + banner + dBlock + asB + tBlock + `<div class="cki">${items}</div>` + sum +
+  $('#sb').innerHTML = `<h3 class="ckhd">Ваша заявка</h3><p class="m ckc">${L.length} ${pl3(L.length, 'позиция', 'позиции', 'позиций')}</p>` + vatBar() + banner + lsB + dBlock + asB + tBlock + `<div class="cki">${items}</div>` + sum +
     `${rcBlock()}${eo ? `<button class="send" data-a="esave">${ico('check', 20)} Сохранить изменение</button>` : `<button class="send" data-a="send">${ico('send', 22)} Отправить в WhatsApp</button>`}<button class="ghost" data-a="dsave">Сохранить как черновик</button>${eo ? '<button class="lnk clr2" data-a="eoc">Отменить правку</button>' : `<button class="lnk bad clr2" data-a="new">${ico('trash', 18)} Очистить заявку</button>`}`;   // v34: в правке «Очистить» только выходила из правки — путали с удалением
   tOpen = false;
 }
@@ -509,7 +520,7 @@ async function setMode(m, ack) { // ack — переключили из вопр
   if (!ack && Object.values(cart).some(x => x.p != null) && !(await ask('Ручные цены в заявке будут сброшены. Переключить режим?', 'Переключить'))) return;   // из вопроса при отправке не переспрашиваем: о сбросе сказано в нём
   if (ack) msw = ''; else if (lines().length) msw = !msw ? cm() : msw == m ? '' : msw;   // запоминаем режим, который был до переключения; вернули как было — отметки нет
   S.mode = m == 'net' ? 'net' : 'vat'; S.rt = m == 'vatr' ? 1 : 0; LS('set', S); Object.values(cart).forEach(x => delete x.p); applyMode();   // v38: ретро выключается при переходе на «без НДС»
-  const gone = P.filter(p => qty(p) > 0 && !p.pr); gone.forEach(p => delete cart[pid(p)]);   // позиции без цены в новом режиме убираем
+  const gone = lines().filter(p => !p.pr); gone.forEach(p => delete cart[pid(p)]);   // позиции без цены в новом режиме убираем
   save(); drawSeg(); drawList(); bar(); if (view == 'cart') cartView();
   if (gone.length) say('Убраны из заявки (нет цены в этом режиме): ' + gone.map(p => p.n).join(', '));
 }
@@ -1408,6 +1419,7 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
   if (a == 'cat') { cat = v; drawChips(); drawList() }
   else if (a == 'fav') { fav = isFav(p) ? fav.filter(k => k != id) : [...fav, id]; LS('fav', fav); drawChips(); if (cat == FAV) drawList(); else b.classList.toggle('on', isFav(p)) }
   else if (a == 'm') setQ(p, nxQ(p, -1)); else if (a == 'p') setQ(p, nxQ(p, 1));
+  else if (a == 'lrm') { const z = snap(); lost().forEach(k => delete cart[k]); save(); bar(); cartView(); toast('Изменено: убраны товары, которых нет в прайсе', () => unsnap(z)) }   // v38.4
   else if (a == 'rm') { const prev = cart[id]; delete cart[id]; save(); bar(); cartView(); drawList(); toast('Изменено: «' + (p ? p.n : 'товар') + '» убран', () => { cart[id] = prev; save(); bar(); drawList(); if (view == 'cart') cartView() }) }
   else if (a == 'splr') { prodP = load(); splash() }   // загрузочный экран: «Повторить» при первом запуске без интернета
   else if (a == 'undo') { const f = toastFn; toastFn = null; toastM = ''; $('#toast').className = ''; if (f) f() }
@@ -1433,13 +1445,14 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
       if (vd || vs) { const o = vd ? (nm.set ? nm.m : nmK(nm)) : msw, r = await askVat(vatMsg(sh, nm, vd, vs), (a == 'esave' ? 'Сохранить ' : 'Отправить ') + ML[cm()], 'Переключить на ' + ML[o]);   // o — режим, на который предлагаем переключиться: норма точки или тот, что был до переключения
         if (r == 'switch') { await setMode(o, 1); cartView(); const sv = document.getElementById('sheet'); if (sv) sv.scrollTop = 0; return }   // после переключения — наверх, к режиму цен и новым ценам
         if (r != 'send') return } }
+    { const ls = lost(); if (ls.length && !await ask('Нет в прайсе: ' + lostT(ls) + '\nВ заявку ' + (ls.length > 1 ? 'эти товары не войдут' : 'этот товар не войдёт') + '.', (a == 'esave' ? 'Сохранить' : 'Отправить') + ' без ' + (ls.length > 1 ? 'них' : 'него'), 'Вернуться к заявке')) return cartView() }   // v38.4: раньше такие позиции пропадали молча
     let old = eo && histById(eo);
     if (eo && (!old || old.del || !canEdit(old))) { eo = ''; save(); say('Срок правки истёк (' + CFG.EDIT_HOURS + ' ч) или заявка удалена — это будет новая заявка. Нажмите «Отправить» ещё раз.'); return cartView() }
     const dup = !eo && allHist().find(x => !x.del && isMine(x) && norm(x.h.s || '') == norm(H.s) && x.sum == final() && Date.now() - (x.ts || 0) < 10 * 6e4);   // защита от двойной отправки
     if (dup && !await ask('Похожая заявка («' + H.s + '», ' + tg(final()) + ') уже создана ' + Math.max(1, Math.round((Date.now() - dup.ts) / 6e4)) + ' мин назад.\nОтправить ещё раз?', 'Отправить ещё раз')) return;
     const rc = rcPick(), num2 = String(rc.p || S.op || '').replace(/\D/g, ''); if (!num2 && !eo) return say('Не указан номер получателя: заполните лист «Получатели» или номер в настройках');
     const tx = text();
-    const o = { id: eo || Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: H.t > 0 && H.t <= Date.now() ? H.t : eo ? old.ts : Date.now(), trader: eo ? old.trader || me : me, h: { d: H.d, c: H.c, s: H.s, a: H.a, sid: H.sid || '' }, cart: JSON.parse(JSON.stringify(cart)), disc, sum: final(), m: S.mode, ...(rtOn() ? { rt: 1 } : {}), rc: eo && old.rc && old.rc.p ? old.rc : { n: rc.n, p: num2 }, text: tx, items: lines().map(p => ({ n: p.n, g: p.g, u: p.u, q: qty(p), p: price(p), o: p.pr, ...(noRt(p) ? { nr: 1 } : {}) })) };   // v38: rt — заявка с ретро-ценами; nr — у позиции ретро-цены нет, взята обычная
+    const o = { id: eo || Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: H.t > 0 && H.t <= Date.now() ? H.t : eo ? old.ts : Date.now(), trader: eo ? old.trader || me : me, h: { d: H.d, c: H.c, s: H.s, a: H.a, sid: H.sid || '' }, cart: Object.fromEntries(lines().map(p => [pid(p), { ...cart[pid(p)] }])), disc, sum: final(), m: S.mode, ...(rtOn() ? { rt: 1 } : {}), rc: eo && old.rc && old.rc.p ? old.rc : { n: rc.n, p: num2 }, text: tx, items: lines().map(p => ({ n: p.n, g: p.g, u: p.u, q: qty(p), p: price(p), o: p.pr, ...(noRt(p) ? { nr: 1 } : {}) })) };   // v38: rt — заявка с ретро-ценами; nr — у позиции ретро-цены нет, взята обычная
     if (eo) { o.ed = Date.now(); if (old.rg) o.rg = old.rg; if (eob != null) o.bed = eob } else o.rg = Date.now();
     { const as = asSel(old); if (as && norm(as) != norm(eo ? old.trader || '' : me)) o.as = as }   // v36: администратор — «от имени» торгового (сервер проверяет права и имя)   // rg — когда заявка записана: от него считается срок правки (сервер это поле не принимает и считает сам)
     if (eo) { commitOrder(o); return toast('Изменение сохранено') }
@@ -1448,7 +1461,7 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
   else if (a == 'hedit') { const x = histById(v); if (!x || !canEdit(x)) return say('Изменить можно свою заявку в течение ' + CFG.EDIT_HOURS + ' ч после создания. Более старые и чужие заявки правит администратор.');
     if (lines().length) { if (!await stashAsk('правку')) return; if (!eo) stash() }
     adoptMode(x.m, x.rt);
-    cart = JSON.parse(JSON.stringify(x.cart || {})); disc = x.disc || 0; H = { ...x.h, dm: 1, r: x.rc && x.rc.n || '', t: nz(x.ts), as: trOf(x) || '' }; setUndo(null); eo = x.id; msw = ''; { const pe = outbox.find(y => y.id == x.id); eob = pe ? (typeof pe.bed == 'number' ? pe.bed : null) : nz(x.ed) } save(); fill(); closeSheet(); drawList(); cartView() }   // v34: eob — версия, с которой начата правка (у неотправленной правки — её исходная); сервер откажет, если заявку тем временем изменили
+    cart = JSON.parse(JSON.stringify(x.cart || {})); disc = x.disc || 0; H = { ...x.h, dm: 1, r: x.rc && x.rc.n || '', t: nz(x.ts), as: trOf(x) || '' }; setUndo(null); eo = x.id; eit = { id: x.id, m: x.m, rt: x.rt ? 1 : 0, items: Array.isArray(x.items) ? x.items : [] }; LS('eit', eit); msw = ''; { const pe = outbox.find(y => y.id == x.id); eob = pe ? (typeof pe.bed == 'number' ? pe.bed : null) : nz(x.ed) } save(); fill(); closeSheet(); drawList(); cartView() }   // v34: eob — версия, с которой начата правка (у неотправленной правки — её исходная); сервер откажет, если заявку тем временем изменили
   else if (a == 'clr') { const z = snap(); cart = {}; disc = 0; eo = ''; save(); bar(); drawList(); toast('Изменено: корзина очищена', () => unsnap(z)) }
   else if (a == 'hd') histDetail(v);
   else if (a == 'htab') { histTab = v; LS('htab', v); histView() }
@@ -1574,8 +1587,9 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
   else if (a == 'pno') { localStorage.removeItem('pending'); closeSheet() }
   else if (a == 'drafts') draftView(); else if (a == 'dsave') draftSave();
   else if (a == 'dopen') { const st = lines().length; if (st && !await stashAsk('черновик')) return;
+    { const k0 = Object.keys(cleanCart(drafts[v] && drafts[v].cart)), have = new Set(P.map(pid)); if (P.length && k0.length && !k0.some(k => have.has(k))) return say('Ни одного товара из черновика нет в прайсе.\nЧерновик оставлен как есть.') }   // v38.4
     const x = drafts.splice(v, 1)[0]; LS('drafts', drafts); if (st && !eo) stash(); adoptMode(x.m, x.rt)
-    cart = cleanCart(x.cart); disc = Math.min(100, Math.max(0, nz(x.disc))); eo = ''; msw = ''; H = { ...x.H }; setUndo(null); save(); fill(); closeSheet(); drawList(); bar(); draftBadge() }
+    cart = cleanCart(x.cart); disc = Math.min(100, Math.max(0, nz(x.disc))); eo = ''; msw = ''; H = { ...x.H }; setUndo(null); save(); fill(); closeSheet(); drawList(); bar(); draftBadge(); lostSay() }
   else if (a == 'ddel') { drafts.splice(v, 1); LS('drafts', drafts); draftBadge(); draftView() }
   else if (a == 'auth') authView('login'); else if (a == 'amode') authView(v == 'invite' ? 'invite' : 'login'); else if (a == 'lgn' || a == 'rdm') doAuth()
   else if (a == 'pwsee') { const show = $('#aup').type == 'password'; ['#aup', '#aup2'].forEach(q => { const el = $(q); if (el) el.type = show ? 'text' : 'password' }); b.innerHTML = ico(show ? 'eyeoff' : 'eye', 22); if (b.setAttribute) b.setAttribute('aria-label', show ? 'Скрыть пароль' : 'Показать пароль') }
@@ -1599,7 +1613,7 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
   else if (a == 'rep') { const x = histById(v); if (!x) return; const n = lines().length;   // v34: «Заказать снова» — не затирает корзину и правку молча
     if (n && !await ask((eo ? 'Сейчас открыта правка заявки — она закроется без сохранения.\n' : '') + 'В заявке ' + n + ' ' + pl3(n, 'позиция', 'позиции', 'позиций') + (H.s ? ' для «' + H.s + '»' : '') + '.\nЗаменить их товарами из заявки «' + (x.h.s || '—') + '»?', 'Заменить')) return;
     const z = snap(); adoptMode(x.m, x.rt); cart = JSON.parse(JSON.stringify(x.cart || {})); disc = x.disc; eo = ''; msw = ''; H = { ...x.h, dm: 0, r: '', t: 0 }; setUndo(null); save(); fill(); closeSheet(); drawList(); bar();
-    toast('Товары из заявки «' + (x.h.s || '—') + '» — в корзине', () => unsnap(z)) }
+    toast('Товары из заявки «' + (x.h.s || '—') + '» — в корзине', () => unsnap(z)); lostSay() }
   else if (a == 'uith') { if (TH.some(t => t[0] == v)) setUI('th', v) }
   else if (a == 'uifs') { const n = +v; if ([0, 1, 2].includes(n)) setUI('fs', n) }
   else if (a == 'svat') { if (!cSh) return; const x = cSh, k = skey(x), m = v == 'vat' || v == 'net' ? v : '';
@@ -1823,7 +1837,7 @@ function xZip(files) { // zip без сжатия: локальные загол
 const xlsxBlob = sheets => new Blob(xZip(xlsxParts(sheets)), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 // Резервная копия данных этого устройства (черновики, избранное, очередь отправки, настройки) — для нового телефона и переезда на другой хостинг.
 // Токена входа, роли и пароля в ней нет (ключей tok и role нет в списке BAK): на новом устройстве нужно войти заново
-const BAK = ['cart', 'disc', 'hdr', 'set', 'me', 'fav', 'drafts', 'hist', 'outbox', 'shopq', 'visq', 'delq', 'eo', 'msw', 'rw', 'rd', 'vatp', 'geono'];   // vatp — режим цен магазинов (v30); вид приложения (ui) не переносится: он под конкретный телефон
+const BAK = ['cart', 'disc', 'hdr', 'set', 'me', 'fav', 'drafts', 'hist', 'outbox', 'shopq', 'visq', 'delq', 'eo', 'eit', 'msw', 'rw', 'rd', 'vatp', 'geono'];   // vatp — режим цен магазинов (v30); вид приложения (ui) не переносится: он под конкретный телефон
 function exportBackup() {
   const d = { app: 'alibaba', ver: VER, at: new Date().toISOString(), data: {} }; BAK.forEach(k => { const v = LS(k); if (v != null) d.data[k] = v });
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(d)], { type: 'application/json' })); a.download = 'alibaba-backup-' + today() + '.json';
@@ -1836,7 +1850,7 @@ function importBackup(f) {
     if (!await ask('Загрузить данные из файла (копия от ' + String(d.at || '').slice(0, 10) + (fm ? ', профиль «' + fm + '»' : '') + ')?\nЧерновики, избранное, дни маршрута и режимы цен магазинов будут объединены с текущими, настройки заменены.' + (other ? '\nОчередь отправки из файла загружена НЕ будет: она записана под другим профилем.' : '\nОчередь отправки будет объединена с текущей.'))) return;
     const arr = v => Array.isArray(v) ? v : [], mg = (k, key) => { const m = new Map(); [...arr(LS(k)), ...arr(x[k])].filter(e => e != null).forEach((e, i) => m.set(key ? e[key] : JSON.stringify(e), e)); LS(k, [...m.values()]) };
     mg('fav'); mg('drafts'); mg('hist', 'id'); if (!other) { mg('shopq'); mg('visq'); mg('delq', 'id'); mg('outbox', 'id') }
-    if (x.set) LS('set', x.set); if (!me && fm) LS('me', fm); if (!lines().length && x.cart) { LS('cart', x.cart); LS('disc', x.disc || 0); LS('hdr', x.hdr || H); LS('eo', x.eo || ''); LS('msw', x.msw || '') }
+    if (x.set) LS('set', x.set); if (!me && fm) LS('me', fm); if (!lines().length && x.cart) { LS('cart', x.cart); LS('disc', x.disc || 0); LS('hdr', x.hdr || H); LS('eo', x.eo || ''); LS('eit', x.eit || null); LS('msw', x.msw || '') }
     const om = (k) => { const o = v => v && typeof v == 'object' && !Array.isArray(v) ? v : null, f = o(x[k]); if (f) LS(k, { ...(o(LS(k)) || {}), ...f }) };   // маршрут и режимы цен магазинов: объединяем, при совпадении — как в файле
     om('rw'); om('rd'); om('vatp');
     say('Данные загружены. Приложение перезапустится.'); leaving = true; location.reload() };

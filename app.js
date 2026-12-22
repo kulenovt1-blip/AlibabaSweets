@@ -709,6 +709,7 @@ async function sync() { // отправляет накопленные заяв�
       if (SEC_OP[x.op] && r.applied !== false) svAt[(x.id || 'n:' + x.n) + '|' + SEC_OP[x.op]] = Date.now();   // v34: «сохранено ЧЧ:ММ» у раздела карточки
       if (r.applied === false) vfail.push('Правка магазина «' + (x.n || x.old || '') + '» не принята сервером: ' + (FAILR[r.reason] || r.reason || '—') + '.') };
     const okVisit = (v, r) => { visq = visq.filter(y => y !== v); LS('visq', visq);
+      if (r.applied !== false && cSh && Array.isArray(cLog) && visIn(cLog, v, (v.sid || '') == (cSh.id || '') || (!v.sid && v.shop == cSh.n))) cTot++;   // v39.2: принятая отметка остаётся в открытой карточке; раньше до новой загрузки ленты она пропадала, и сводка точки откатывалась к прежнему визиту
       if (r.applied === false && !(v.act && r.reason == 'not_found')) vfail.push(visitFail(v, r.reason)) };
     const okOrder = (o, r) => { stC = null;   // v32: итоги пересчитать при следующем показе
       if (r.applied === false && r.reason == 'changed' && Array.isArray(o.pv) && o.pv.includes(nz(r.at))) { o.bed = nz(r.at); LS('outbox', outbox); again = true; return }   // v39.2: на сервере наша же предыдущая правка (ответ на неё потерялся) — это не чужое изменение, отправляем ещё раз
@@ -1434,13 +1435,14 @@ const hhmm = ms => { const d = new Date(ms), z = k => String(k).padStart(2, '0')
 const tsErr = ts => !ts ? 'Укажите дату и время' : ts > Date.now() + 10 * 6e4 ? 'Время визита не может быть в будущем' : ts < Date.now() - 400 * 864e5 ? 'Дата визита слишком старая (больше года назад)' : '';
 const FAILR = { future: 'время в будущем', too_old: 'слишком старая дата', invalid: 'данные не прошли проверку на сервере', not_owner: 'это чужая запись', no_owner: 'у записи нет торгового', trader_mismatch: 'запись сделана под другим профилем', cancelled: 'визит уже отменён — сначала восстановите его', act: 'неизвестная операция', ambiguous: 'не удалось однозначно определить магазин' , taken: 'точку уже взял другой торговый', not_found: 'магазин ещё не дошёл до сервера или удалён', unknown_trader: 'такого торгового нет', forbidden: 'нужны права администратора'};
 const visitFail = (v, r) => (v.act ? 'Изменение визита' : v.cancel ? 'Отмена визита' : 'Визит «' + (v.val || '') + '»') + ' в «' + (v.shop || '') + '» не принято сервером: ' + (FAILR[r] || r || '—') + '.';
+function visIn(ev, q, own, pend) { // отметка, правка или отмена визита из очереди — в список событий точки. true — добавлено новое событие
+  if (q.cancel) return; if (!q.act) { if (!own || ev.some(e => e.id == q.id)) return; ev.push({ k: 'visit', id: q.id, ts: q.ts, reg: q.ts, who: q.trader, val: q.val, nt: q.note || '', state: '', hist: [], ...(pend ? { pend: 1 } : {}) }); return true }
+  const e = ev.find(y => y.id == q.id); if (!e) return; if (pend) e.pend = 1;
+  if (q.act == 'cancel') e.state = 'cancelled'; else if (q.act == 'restore') e.state = ''; else { if (q.ts != null) e.ts = q.ts; if (q.val != null) e.val = q.val; if (q.nt != null) e.nt = q.nt } }
 function feed(x) { // null — лента ещё не загружена
   if (!Array.isArray(cLog)) return null;
-  const sid = x.id || '', mineQ = q => (q.sid || '') == sid || (!q.sid && !sid && q.shop == x.n) || (!q.sid && q.shop == x.n), ev = cLog.map(e => ({ ...e }));
-  visq.forEach(q => { if (q.cancel) return;
-    if (!q.act) { if (mineQ(q) && !ev.some(e => e.id == q.id)) ev.push({ k: 'visit', id: q.id, ts: q.ts, reg: q.ts, who: q.trader, val: q.val, nt: q.note || '', state: '', pend: 1, hist: [] }); return }
-    const e = ev.find(y => y.id == q.id); if (!e) return; e.pend = 1;
-    if (q.act == 'cancel') e.state = 'cancelled'; else if (q.act == 'restore') e.state = ''; else { if (q.ts != null) e.ts = q.ts; if (q.val != null) e.val = q.val; if (q.nt != null) e.nt = q.nt } });
+  const sid = x.id || '', mineQ = q => (q.sid || '') == sid || (!q.sid && q.shop == x.n), ev = cLog.map(e => ({ ...e }));
+  visq.forEach(q => visIn(ev, q, mineQ(q), 1));
   shopq.forEach(q => { if (q.op == 'status' && mineQ(q) && !ev.some(e => e.id == q.rid)) ev.push({ k: 'status', id: q.rid, ts: q.at, reg: q.at, who: q.by, val: q.st, nt: q.nt || '', state: '', pend: 1 }) });
   outbox.forEach(o => { const h = o.h || {}; if (!o.ed && ((h.sid && h.sid == sid) || (!h.sid && norm(h.s) == norm(x.n))) && !ev.some(e => e.oid == o.id)) ev.push({ k: 'order_create', id: 'oc:' + o.id, oid: o.id, ts: o.ts, reg: o.ts, who: o.trader, val: o.sum, nt: 'на ' + h.d, state: '', pend: 1, cur: null }) });
   return ev.sort((a, b) => b.ts - a.ts || (b.reg || 0) - (a.reg || 0));

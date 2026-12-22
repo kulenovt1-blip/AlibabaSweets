@@ -19,7 +19,7 @@ const DEMO = [['Финики','Финики FINDI caramel','150г','1704','1976'
 
 /* ============ 2. ХЕЛПЕРЫ И СОСТОЯНИЕ ============ */
 /* Версия сборки: должна совпадать с <meta name="ver"> в index.html. Если файлы на хостинге разных версий — покажем красную плашку. */
-const VER = '39.2';
+const VER = '40.0';
 const NEED = 36;   // нужная версия Code.gs на сервере
 { const m = document.querySelector('meta[name=ver]');
   if (!m || m.content != VER) document.body.insertAdjacentHTML('afterbegin', '<div style="background:#C82B27;color:#fff;padding:12px;font-weight:800">Файлы сайта разных версий. Загрузите ВСЕ файлы из архива заново (index.html, styles.css, app.js, sw.js) и обновите страницу дважды.</div>') }
@@ -715,6 +715,7 @@ async function sync() { // отправляет накопленные заяв�
       const nx = outbox.find(x => x.id == o.id && x !== o); outbox = outbox.filter(x => x !== o);   // v39.2: убираем только то, что отправили. nx — заявку успели изменить, пока шёл ответ: эта правка ещё не ушла (раньше она терялась)
       if (r.applied !== false) { if (nx) nx.bed = nz(o.ed); if (eo == o.id) { eob = nz(o.ed); LS('eob', eob) } }   // следующая правка начата уже с этой версии
       LS('outbox', outbox); if (nx) return;
+      if (r.applied !== false && nz(r.del) && !delq.some(q => q.id == o.id)) vfail.push('Заявку «' + (o.h && o.h.s || '') + '» тем временем удалили. Ваша правка записана, но заявка остаётся удалённой. Вернуть её можно в «Истории», внизу — «Недавно удалённые».');   // v40
       if (r.applied === false) orderRefused(o, r);
       else { const up = l => l.forEach((x, i) => { if (x.id == o.id) { const n = { ...x, ...o, h: { ...o.h, sid: o.h.sid || (x.h && x.h.sid) || '' }, trader: r.tr || x.trader, by: o.as && r.tr ? me : x.by, rg: x.rg, del: x.del, dby: x.dby }; delete n.bed; delete n.as; delete n.pv; l[i] = n } }); up(shist); Object.values(dayC).forEach(c => up(c.hist)); LS('shist', shist);   // v36: r.tr — владелец после «от имени»
         if (o.as && r.tr) { const h = LS('hist') || []; h.forEach(x => { if (x && x.id == o.id) { x.trader = r.tr; x.by = me; delete x.as } }); LS('hist', h) } } };   // v34: сервер принял — его копия уже такая; иначе до следующей выгрузки история показала бы прежнюю версию
@@ -856,6 +857,8 @@ async function admDo(body) {
   try { const r = await call({ admin: body }); if (r.applied === false) { say('Не выполнено: ' + (ADMR[r.reason] || r.reason || '—')); return null } return r }
   catch (e) { if (!e.auth) say('Не выполнено: ' + e.message); return null }
 }
+let sdL = [];   // v40: удалённые магазины (администратор): за 90 дней, из журнала
+const sdHtml = () => sdL.map(x => `<div class="rr prr gdrow"><div class="rn"><b>${esc(x.n)}</b><span class="m">${esc([x.a, 'удалил ' + (x.by || '—') + ', ' + ft(nz(x.ts))].filter(Boolean).join(' · '))}</span></div><div class="rbs"><button class="rb2 v" data-a="sback" data-v="${esc(x.id)}">Вернуть</button></div></div>`).join('') || '<p class="m">За последние 90 дней магазины не удаляли.</p>';
 async function admView(reload) {
   openSheet('adm', 'Доступ и профили');
   if (reload || !adm) { $('#sb').innerHTML = '<p class="empty">Загружаю…</p>'; const r = await admDo({ op: 'list' }); if (view != 'adm') return; adm = r && Array.isArray(r.profiles) ? r.profiles : null }
@@ -872,7 +875,7 @@ async function admView(reload) {
     ${nz(w.count) ? `<b style="display:block;margin-top:10px">Назначить владельцем</b><select id="aow" style="margin:6px 0"><option value="">— выберите торгового —</option>${(Array.isArray(w.traders) ? w.traders : []).map(n => `<option>${esc(n)}</option>`).join('')}</select>
     <label class="m" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" id="aoc" style="width:auto;margin:2px 0 0"><span>Я проверил список. Понимаю, что все ${nz(w.count)} заявок получат этого владельца. Перед записью сервер сам сделает копию листа «Заявки».</span></label>
     <div class="pr2"><button data-a="aoapply">Назначить владельца</button></div>` : ''}` : ''}</div>
-  `;
+  ${srvV >= 40 ? `<div class="sum" style="margin-top:12px"><b>Удалённые магазины</b><p class="m" style="margin:6px 0">За последние 90 дней. Магазин вернётся со всеми данными: статус, заметки, дни маршрута, контакт, место.</p><div id="sdl"></div><div class="pr2"><button data-a="sdl">Показать</button></div></div>` : ''}`;
 }
 
 /* ============ 7в. МАГАЗИНЫ: список, статусы, контакты, визиты, «кого навестить» ============ */
@@ -1101,7 +1104,7 @@ function doneToday(b) { return visDone(b) ? (b.lb || 'Визит отмечен'
 function planAfter(x, val, ts) { // после визита или заявки сегодня: отложили — план на сегодня (если плана нет); закрыли — снимаем план, срок которого сегодня или раньше. true — план изменён
   if (!x || !isToday(ts)) return false;
   if (val && DEFER.includes(val)) { if (x.pl) return false; x.pl = eod() } else { if (!x.pl || x.pl > eod()) return false; x.pl = 0 }
-  saveMeta(x); return true }
+  saveMeta(x, ['pl']); return true }
 function setToday(b, on) { if (rdSrv() && b.id) return rdSet(b, me, today(), on); const d = rdToday(), k = skey(b), auto = inWeek(b, wdNow()) && myPt(b); d.add = d.add.filter(x => x != k); d.rm = d.rm.filter(x => x != k); if (on && !auto) d.add.push(k); if (!on && auto) d.rm.push(k); saveRoute() }   // auto — точка и так в маршруте сегодня (по дням и своя/свободная)
 function setWeek(b, i, on) { const a = wdays(b).filter(x => x != i); if (on) a.push(i); a.sort();
   if (CFG.API_URL && srvV >= 31 && b.id) { b.rw = a; LS('base', base); shopq.push({ op: 'days', id: b.id, n: b.n, c: b.c || '', a: b.a || '', days: a }); LS('shopq', shopq); sync(); return }   // v31: в таблицу, через очередь
@@ -1131,7 +1134,7 @@ function quickVisit(x, val, nt, rep) { // отметка визита прямо
   if (CFG.API_URL) { visq.push({ id: vid, shop: x.n, sid: x.id || '', c: x.c, a: x.a, trader: me, ts, val, note: nt }); LS('visq', visq) }
   if (ts >= (x.lv || 0)) { x.lv = ts; x.lb = val; x.lw = me } const pc = planAfter(x, val, ts); LV[k] = { id: vid, ts, val, nt: nt || '', prev: rep && lv0 && lv0.prev ? lv0.prev : prev, was: rep ? lv0 && lv0.was : lv0 };   // v39.2: was — моя прежняя отметка за сегодня («Никого не было» → «Заказа нет»): отменили итог — снова действует она
   lvSave(); if (cardLive(x)) recalcLocal(x); LS('base', base); if (CFG.API_URL) sync(); setTimeout(() => geoOffer(x), 0);
-  toast((rep ? 'Результат заменён: ' : DEFER.includes(val) ? 'Отложено: ' : 'Визит отмечен: ') + val, () => { if (CFG.API_URL) visOp(x, 'cancel', { id: vid, ts, val, nt }, {}); if (rb) rb(); if (cardLive(x)) recalcLocal(x); else Object.assign(x, prev); if (lv0) LV[k] = lv0; else delete LV[k]; lvSave(); if (pc) saveMeta(x); LS('base', base); redrawVis(x) });
+  toast((rep ? 'Результат заменён: ' : DEFER.includes(val) ? 'Отложено: ' : 'Визит отмечен: ') + val, () => { if (CFG.API_URL) visOp(x, 'cancel', { id: vid, ts, val, nt }, {}); if (rb) rb(); if (cardLive(x)) recalcLocal(x); else Object.assign(x, prev); if (lv0) LV[k] = lv0; else delete LV[k]; lvSave(); if (pc) saveMeta(x, ['pl']); LS('base', base); redrawVis(x) });
 }
 function visitCancelCur(x, cur) { // повторное нажатие на выбранный результат — визит отменяется («Отменить» в подсказке возвращает)
   const k = skey(x), lv0 = LV[k], pv = lv0 && lv0.prev, old = { lv: x.lv, lb: x.lb, lw: x.lw, pl: x.pl }, back = CFG.API_URL ? visOp(x, 'cancel', { id: cur.id, ts: cur.ts, val: cur.val, nt: cur.nt || '' }, {}) : null;
@@ -1419,7 +1422,8 @@ const secKey = (x, sc) => (x.id || 'n:' + x.n) + '|' + sc;
 const secMark = (x, sc) => !CFG.API_URL ? '' : shopq.some(q => SEC_OP[q.op] == sc && (x.id ? q.id == x.id : q.n == x.n)) ? ' · ждёт отправки' : svAt[secKey(x, sc)] ? ' · сохранено ' + hhmm(svAt[secKey(x, sc)]) : '';
 function drawMarks(x) { if (!x) return; Object.values(SEC_OP).forEach(sc => { const e = document.getElementById('sv-' + sc); if (e) e.textContent = secMark(x, sc) }) }   // после ответа сервера — без перерисовки карточки (не сбивает ввод)
 const cSaved = (t, undo) => toast(t + (CFG.API_URL ? ' · отправляется' : ' на этом устройстве'), undo);
-function saveMeta(x) { LS('base', base); if (CFG.API_URL) { shopq.push({ op: 'meta', id: x.id || '', n: x.n, c: x.c, a: x.a, ty: x.ty || '', pl: x.pl || 0, fq: x.fq || '' }); LS('shopq', shopq); sync() } }
+// v40: f — что именно изменили (ty, pl, fq): Code.gs 40 пишет только это. Раньше вместе с планом уходила старая копия вопроса и типа и затирала то, что записали с другого телефона
+function saveMeta(x, f) { LS('base', base); if (CFG.API_URL) { shopq.push({ op: 'meta', id: x.id || '', n: x.n, c: x.c, a: x.a, ty: x.ty || '', pl: x.pl || 0, fq: x.fq || '', ...(f ? { f } : {}) }); LS('shopq', shopq); sync() } }
 function setShopStatus(x, st, nt, at0) { // статус магазина: локально сразу, на сервер через очередь; прежние отметки остаются в журнале. at0 — «действует с» (необязательно)
   const reg = Date.now(), at = at0 || reg, rid = 'r' + reg.toString(36) + Math.random().toString(36).slice(2, 6);
   if (at >= (x.sa || 0)) { x.st = st; x.nt = nt; x.sb = me; x.sa = at } LS('base', base); shopWarn();   // отметка «задним числом» не затирает более новый статус (так же решает сервер)
@@ -1665,9 +1669,9 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
     if (a == 'snbc' && !await ask('Очистить заметку о «' + x.n + '»? Её увидят пустой все торговые.', 'Очистить', '', true)) return;
     const put = v => { x.nb = v; LS('base', base); shopq.push({ op: 'note', id: x.id, n: x.n, c: x.c || '', a: x.a || '', nb: v }); LS('shopq', shopq); sync() };
     put(nb); shopCard(skey(x)); cSaved(nb ? 'Заметка сохранена' : 'Заметка очищена', () => { put(pv); if (view == 'shopc' && cSh === x) shopCard(skey(x)) }) }
-  else if (a == 'sinfo') { const x = cSh, pv = { ct: x.ct || '', tl: x.tl || '', rg: x.rg || '', ul: x.ul || '' }, put = () => { if (CFG.API_URL) { shopq.push({ op: 'info', id: x.id || '', n: x.n, c: x.c, a: x.a, ct: x.ct, tl: x.tl, rg: x.rg, ul: x.ul }); LS('shopq', shopq); sync() } }; x.ct = $('#ict').value.trim(); x.tl = $('#itl').value.trim(); x.ul = String($('#iul').value || '').trim().slice(0, 120); LS('base', base);
-    if (['ct', 'tl', 'rg', 'ul'].every(k => (x[k] || '') == pv[k])) return toast('Контакт не изменился');
-    put(); shopCard(x.id || 'n:' + x.n); cSaved('Контакт и юрлицо сохранены', () => { Object.assign(x, pv); LS('base', base); put(); if (view == 'shopc' && cSh === x) shopCard(skey(x)) }) }
+  else if (a == 'sinfo') { const x = cSh, pv = { ct: x.ct || '', tl: x.tl || '', rg: x.rg || '', ul: x.ul || '' }; let ch = []; const put = () => { if (CFG.API_URL) { shopq.push({ op: 'info', id: x.id || '', n: x.n, c: x.c, a: x.a, ct: x.ct, tl: x.tl, rg: x.rg, ul: x.ul, f: ch }); LS('shopq', shopq); sync() } }; x.ct = $('#ict').value.trim(); x.tl = $('#itl').value.trim(); x.ul = String($('#iul').value || '').trim().slice(0, 120); LS('base', base);
+    ch = ['ct', 'tl', 'ul'].filter(k => (x[k] || '') != pv[k]); if (!ch.length) return toast('Контакт не изменился');   // v40: пишем только изменённое
+    put(); shopCard(x.id || 'n:' + x.n); cSaved('Контакт и юрлицо сохранены', () => { ch.forEach(k => { x[k] = pv[k] }); LS('base', base); put(); if (view == 'shopc' && cSh === x) shopCard(skey(x)) }) }
   else if (a == 'vis') { cVO = false; const x = cSh, nt = $('#vn').value.trim(), val = VO[+v], vt = $('#vt'), fresh = $('#vd').value == today() && vt.value == vt.dataset.t0, ts = fresh ? Date.now() : tsOf($('#vd').value, vt.value), my = myLast(x);   // время не трогали — берём момент нажатия
     const er = tsErr(ts); if (er) return say(er); if (val == 'Другое' && !nt) return say('Для результата «Другое» напишите комментарий');
     if (fresh && CFG.API_URL && (myToday(x) || (val == VO[0] && srvAuto()))) { await visitSwitch(x, val, nt); if (view == 'shopc') shopCard(x.id || 'n:' + x.n); return }   // v37: «Взяли заказ» — через заявку (визит сервер запишет сам); сегодня визит уже есть — заменить, отменить или добавить по правилам маршрута
@@ -1676,7 +1680,7 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
     if (CFG.API_URL) { visq.push({ id: vid, shop: x.n, sid: x.id || '', c: x.c, a: x.a, trader: me, ts, val, note: nt }); LS('visq', visq); if (Array.isArray(cLog)) recalcLocal(x); else if (ts >= (x.lv || 0)) { x.lv = ts; x.lb = val; x.lw = me; cMine = Math.max(cMine, ts) } sync() }
     else { x.lv = ts; x.lb = val; x.lw = me; cMine = ts }
     const pc = planAfter(x, val, ts); LS('base', base); if (fresh) setTimeout(() => geoOffer(x), 0);   // v31: визит «прямо сейчас» — предложить записать место точки
-    toast('Визит «' + val + '» ' + (CFG.API_URL ? 'записан · ожидает отправки' : 'записан на этом устройстве'), () => { const e = { id: vid, ts, val, nt }; visOp(x, 'cancel', e, {}); x.pl = pl0; if (pc) saveMeta(x); if (!Array.isArray(cLog)) { Object.assign(x, { lv: pv0.lv, lb: pv0.lb, lw: pv0.lw }); cMine = pv0.m } LS('base', base); if (view == 'shopc' && cKey == (x.id || x.n)) { afterVis(x); shopCard(x.id || 'n:' + x.n) } });   // «Отменить» — настоящая операция по ID визита
+    toast('Визит «' + val + '» ' + (CFG.API_URL ? 'записан · ожидает отправки' : 'записан на этом устройстве'), () => { const e = { id: vid, ts, val, nt }; visOp(x, 'cancel', e, {}); x.pl = pl0; if (pc) saveMeta(x, ['pl']); if (!Array.isArray(cLog)) { Object.assign(x, { lv: pv0.lv, lb: pv0.lb, lw: pv0.lw }); cMine = pv0.m } LS('base', base); if (view == 'shopc' && cKey == (x.id || x.n)) { afterVis(x); shopCard(x.id || 'n:' + x.n) } });   // «Отменить» — настоящая операция по ID визита
     shopCard(x.id || 'n:' + x.n) }
   else if (a == 'evf') { evF = v; drawFeed(cSh) }
   else if (a == 'sretry') sync()
@@ -1691,17 +1695,23 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
     if (a == 'plan') { const v2 = $('#pld').value; if (!v2 || v2 < today()) return say('Выберите сегодняшнюю или будущую дату'); const [y, m, d] = v2.split('-').map(Number); x.pl = new Date(y, m - 1, d).getTime() }
     else if (a == 'planx') x.pl = 0; else if (a == 'fqs') x.fq = $('#fqi').value.trim(); else x.fq = '';
     if ((x.pl || 0) == pv.pl && (x.fq || '') == pv.fq) return toast('Без изменений');
-    saveMeta(x); shopCard(x.id || 'n:' + x.n); cSaved({ plan: 'Визит по плану на ' + fd(isoDay(x.pl || Date.now())) + ' сохранён', planx: 'План визита убран', fqs: 'Вопрос сохранён', fqx: 'Вопрос отмечен решённым' }[a], () => { Object.assign(x, pv); saveMeta(x); if (view == 'shopc' && cSh === x) shopCard(skey(x)) }) }
+    const mf = [/^plan/.test(a) ? 'pl' : 'fq']; saveMeta(x, mf); shopCard(x.id || 'n:' + x.n); cSaved({ plan: 'Визит по плану на ' + fd(isoDay(x.pl || Date.now())) + ' сохранён', planx: 'План визита убран', fqs: 'Вопрос сохранён', fqx: 'Вопрос отмечен решённым' }[a], () => { x[mf[0]] = pv[mf[0]]; saveMeta(x, mf); if (view == 'shopc' && cSh === x) shopCard(skey(x)) }) }
   else if (a == 'slog') { cLog = null; cErr = ''; shopCard(cSh.id || 'n:' + cSh.n); loadLog(cSh) }
   else if (a == 'ssave') { const n = $('#en').value.trim().replace(/\s+/g, ' '), c = $('#ec').value, ad = $('#ea').value.trim(), rg = $('#er').value.trim().slice(0, 100), ty = $('#ety').value; if (!n) return;
     { const m = sameName(n, c, eSh); if (m.length && (!ad || m.some(b => norm(b.a) == norm(ad)))) return say(ad ? '«' + n + '» по этому адресу в этом городе уже есть' : 'В этом городе уже есть «' + n + '» — укажите адрес, чтобы их различать') }   // v35: одноимённые — только с разными адресами
     const old = eSh.n, rg0 = eSh.rg || ''; eSh.n = n; eSh.c = c; eSh.a = ad; eSh.ty = ty; eSh.rg = rg; LS('base', base);
     if (curShop() === eSh || (H.sid && H.sid == eSh.id)) { H.s = n; H.a = ad; H.c = c; cities(); $('#s').value = n; $('#a').value = ad; save() }
-    if (CFG.API_URL) { shopq.push({ op: 'edit', id: eSh.id || '', old, n, c, a: ad, ty }); if (rg != rg0) shopq.push({ op: 'info', id: eSh.id || '', n, c, a: ad, ct: eSh.ct || '', tl: eSh.tl || '', rg, ul: eSh.ul || '' }); LS('shopq', shopq); sync() } cKey = ''; shopCard(eSh.id || 'n:' + n); cSaved('Название, адрес, район и тип сохранены') }   // v37.7: район пишет операция info с текущими контактом, телефоном и юрлицом (иначе они бы стёрлись)
-  else if (a == 'sdel') { if (!await ask('Удалить магазин «' + eSh.n + '» из общей базы? Старые заявки и журнал сохранятся.', 'Удалить', '', true)) return;
-    const x = eSh; base = base.filter(b => b !== x); LS('base', base);
+    if (CFG.API_URL) { shopq.push({ op: 'edit', id: eSh.id || '', old, n, c, a: ad, ty }); if (rg != rg0) shopq.push({ op: 'info', id: eSh.id || '', n, c, a: ad, ct: eSh.ct || '', tl: eSh.tl || '', rg, ul: eSh.ul || '', f: ['rg'] }); LS('shopq', shopq); sync() } cKey = ''; shopCard(eSh.id || 'n:' + n); cSaved('Название, адрес, район и тип сохранены') }   // v37.7: район пишет операция info с текущими контактом, телефоном и юрлицом (иначе они бы стёрлись)
+  else if (a == 'sdel') { const un = !CFG.API_URL || srvV >= 40;   // v40: удалённый магазин можно вернуть
+    if (!await ask('Удалить магазин «' + eSh.n + '» из общей базы?\nСтарые заявки и журнал сохранятся.' + (un && CFG.API_URL ? ' Вернуть магазин сможет администратор: «Доступ и профили» → «Удалённые магазины».' : ''), 'Удалить', '', true)) return;
+    const x = eSh, del = { op: 'del', id: x.id || '', old: x.n }; base = base.filter(b => b !== x); LS('base', base);
     if (H.sid && H.sid == x.id || norm(H.s) == norm(x.n)) { clrShop(); $('#s').value = ''; $('#a').value = ''; save(); shopWarn() }
-    if (CFG.API_URL) { shopq.push({ op: 'del', id: x.id || '', old: x.n }); LS('shopq', shopq); sync() } cSh = null; cKey = ''; shopsView() }
+    if (CFG.API_URL) { shopq.push(del); LS('shopq', shopq); sync() } cSh = null; cKey = ''; shopsView();
+    toast('Магазин «' + x.n + '» удалён', un ? () => { if (!base.some(b => b.id && b.id == x.id)) base.push(x); LS('base', base);
+      if (CFG.API_URL) { if (!syncing && shopq.includes(del)) shopq = shopq.filter(q => q !== del); else shopq.push({ op: 'undel', id: x.id || '', n: x.n }); LS('shopq', shopq); sync() } if (view == 'shops') drawShops() } : undefined) }
+  else if (a == 'sdl') { b.disabled = true; try { const r = await call({ q: 'sdel' }); sdL = Array.isArray(r.list) ? r.list : [] } catch (er) { b.disabled = false; if (!er.auth) say('Список не загрузился: ' + er.message); return } b.hidden = true; $('#sdl').innerHTML = sdHtml() }
+  else if (a == 'sback') { const x = sdL.find(y => y.id == v); if (!x || !await ask('Вернуть магазин «' + x.n + '»?\nОн вернётся со всеми данными и появится у всех торговых.', 'Вернуть')) return;
+    sdL = sdL.filter(y => y !== x); shopq.push({ op: 'undel', id: x.id, n: x.n }); LS('shopq', shopq); sync(); $('#sdl').innerHTML = sdHtml(); cSaved('Магазин «' + x.n + '» возвращён') }
   else if (a == 'pick') { selShop(ddL[v]); $('#sl').hidden = true }
   else if (a == 'hfch' || a == 'ochg') { if (view) { closeSheet(); drawList() } hfC = false; drawHf(); if (typeof scrollTo == 'function') scrollTo(0, 0); const s = document.getElementById('s'); if (s && s.focus) try { s.focus() } catch (_) {} }   // v33: «Сменить» — на главном экране и в оформлении
   else if (a == 'hfund') shopBack()
@@ -1768,7 +1778,7 @@ document.addEventListener('change', e => { const t = e.target;
   else if (t.id == 'hxtr') { if (XP && !XP.busy) { XP.tr = t.value; XP.err = ''; XP.done = null; hxView() } }
   else if (t.id == 'hxa' || t.id == 'hxb') { if (XP && !XP.busy) { const A = xIso(($('#hxa') || {}).value), B = xIso(($('#hxb') || {}).value); if (!A || !B) return hxView();   // 37.11: «с» позже «по» — меняем местами; длина — не больше года
     const lo = Math.min(A, B), hi = Math.max(A, B), e = dayMs(hi + 36 * 36e5); if ((e - lo) / XD > XMAX + 0.5) { toast('Не больше года за раз'); return hxView() } xpSet(lo, e) } }
-  else if (t.id == 'tys') { cSh.ty = t.value; saveMeta(cSh); cSaved('Тип точки сохранён') }
+  else if (t.id == 'tys') { cSh.ty = t.value; saveMeta(cSh, ['ty']); cSaved('Тип точки сохранён') }
   else if (t.id == 'sht') { shT = t.value; if (view == 'pick') pickBody(); else shopsView() }
   else if (/^rt(p|v|o|q|vd|od)$/.test(t.id)) { const k = { rtp: 'plan', rtv: 'visit', rto: 'order', rtq: 'q', rtvd: 'vd', rtod: 'od' }[t.id]; RT[k] = t.type == 'checkbox' ? t.checked : Math.max(1, Math.min(365, +t.value || RT0[k])); LS('rt', RT); drawShops() }
   else if (t.id == 'shc') { shCity = t.value; if (view == 'pick') pickBody(); else shopsView() } else if (t.id == 'shr') { shRg = t.value; drawShops() } else if (t.id == 'rgdp') { if (/^\d{4}-\d\d-\d\d$/.test(t.value)) { rgD = t.value; rgView(true) } }

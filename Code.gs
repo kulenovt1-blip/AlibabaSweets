@@ -1,5 +1,13 @@
 /* Али-Баба: приём заявок. Вставьте в Расширения → Apps Script ТОЙ ЖЕ таблицы, где лежит прайс.
  *
+ * v40 — исправления по проверке 22.12.2026. Колонки и данные не меняются.
+ *  • Заявки за период отбираются по дате заявки (колонка P), как и «Итоги»: внесённые задним числом больше не теряются в списке и выгрузке.
+ *  • Правки магазина (op info, meta) несут f — список полей, которые человек менял; остальные не трогаются. Раньше старая копия с другого телефона затирала чужой вопрос, тип или контакт.
+ *  • Удаление магазина пишется в журнал (shop_del) вместе со всей строкой. Вернуть: op undel; список за 90 дней — q: 'sdel' (администратор). Новая запись об удалённой точке возвращает её со всеми данными, а не пустой.
+ *  • Сводки сбрасываются и до записи, и после неё: чужой запрос во время записи не оставляет в кеше старые итоги.
+ *  • Новый профиль получает версию доступа от времени создания: вход удалённого профиля с тем же именем не оживает.
+ *  • Строки вида «24/7», «5-10», «8 марта» пишутся как текст: таблица превращала их в дату.
+ *
  * v38 — ретро-цены и автокопия таблицы.
  *  • Ретро: флаг заявки rt (только при «с НДС») и nr у позиций без ретро-цены; в колонке «Режим цен» — «с НДС, ретро». Без этой версии флаг не сохранится.
  *  • Автокопия: меню «Али-Баба → Автокопия: включить». Раз в сутки (около 4:00) копия таблицы в папку «AlibabaSweets-backup» на Диске: 14 ежедневных и 8 воскресных,
@@ -42,7 +50,7 @@
  *  • Все операции идут по постоянному ID события и безопасны при повторной отправке.
  *  • Сводка магазина (посл. заказ / посл. визит) всегда ПЕРЕСЧИТЫВАЕТСЯ из записей (recalcShops), а не «двигается» инкрементом.
  *  • Сверка старых данных: reconcileDryRun() (ничего не меняет, пишет отчёт в лист «Сверка») и reconcileApply() (после просмотра отчёта). */
-const SRV = 39;           // версия серверной части (видна в «Настройки → Служебная информация»)
+const SRV = 40;           // версия серверной части (видна в «Настройки → Служебная информация»)
 const SHOP_HEAD = ['Магазин', 'Город', 'Адрес', 'ID', 'Статус', 'Заметка', 'Кем (статус)', 'Когда (статус, мс)', 'Контакт', 'Телефон', 'Район', 'Посл. заказ (мс)', 'Посл. визит (мс)', 'Итог визита', 'Кем (визит)', 'Тип', 'План визита (мс)', 'Открытый вопрос',
   'Дни маршрута', 'Ответственный', 'Цены (НДС)', 'Широта', 'Долгота', 'Точность места, м', 'Место: кем', 'Место: когда',   // v31: колонки S–Z
   'Юрлицо', 'Заметки'];   // v35: AB — постоянные заметки о точке   // v33: колонка AA — ИП / ТОО точки (только название; в текст заявки не идёт)
@@ -89,8 +97,11 @@ function doPost_(e) {
   if (d.batch !== undefined) return out(ctx.legacy ? { error: 'auth' } : batchOp(d.batch, ctx));   // v37: пачка записей; блокировка берётся внутри
   return out(withLock(() => writeOp(d, ctx)));
 }
-function writeOp(d, ctx) {                // записывает заявку, визит или правку магазина (повтор того же ID игнорируется)
-  if (d.order || d.orderOp || (d.shop && d.shop.op == 'status')) aggDrop();   // v31: сводки (ходовые, итоги, причины, режим последней заявки) пересчитаются при следующем чтении
+function writeOp(d, ctx) {                // v31: запись заявки или статуса сбрасывает сводки (ходовые, итоги, причины, режим последней заявки). v40: и до, и после — пока идёт запись, чужой запрос успевал положить в кеш старые итоги на 10 минут
+  const ag = d.order || d.orderOp || (d.shop && d.shop.op == 'status'); if (ag) aggDrop();
+  try { return writeOp_(d, ctx) } finally { if (ag) aggDrop() }
+}
+function writeOp_(d, ctx) {               // записывает заявку, визит или правку магазина (повтор того же ID игнорируется)
   if (d.shop) return shopOp(d.shop, ctx);
   if (d.visit) return addVisit(d.visit, ctx);                                       // новая отметка визита
   if (d.visitOp) return visitOp(d.visitOp, ctx);                                    // правка / отмена / восстановление визита по ID события
@@ -153,6 +164,7 @@ function readOp(d, ctx) {                 // торговые, магазины,
     st.jr.forEach(j => { if (j.kind == 'visit' && !j.state && j.link && j.ts >= from && j.ts < to && mine(j.who)) ev.push({ k: 'v', sid: j.link, who: j.who, ts: j.ts, val: T(j.val) }) });
     st.orders.forEach(o => { if (!o.del && o.link && o.ts >= from && o.ts < to && mine(o.tr)) ev.push({ k: 'o', sid: o.link, who: o.tr, ts: o.ts, val: o.sum }) });
     return { ok: 1, d: day, share: all, rd: routeDays(ctx, Date.now(), day, day).filter(r => r.d == day), ev } }                                          // v35: итоги за период «Истории» (день / неделя / месяц / год), прошлый такой же и по месяцам                                    // v31: итоги за периоды (границы присылает приложение — в местном времени торгового)
+  if (d.q == 'sdel') return ctx.role == 'admin' ? { ok: 1, list: delList() } : { error: 'forbidden' };   // v40: удалённые магазины
   if (d.q == 'prev') { const sid = str(d.sid, 64); if (!sid || !ID_RE.test(sid)) return { error: 'range' }; return { ok: 1, sid, items: prevItems(sid) } }   // v31: «Брал раньше»
   if (d.q != 'init') return { error: 'action' };
   const traders = readTraders().map(x => x.n), ag = agg(), shops = ensureIds().map(x => { const o = pub(x), l = ag.lm[x.id]; if (l) { o.lm = l[0]; o.lmt = l[1]; o.lr = l[2] ? 1 : 0 } return o });   // lm — режим цен последней заявки в точку (по всем торговым)
@@ -161,16 +173,16 @@ function readOp(d, ctx) {                 // торговые, магазины,
   return { srv: SRV, me: meOut, traders, shops, rcp: recipients(), hist: hist.reverse(), hot: ag.hot, reasons: ag.reasons, promo: readPromo().map(x => x.k), rd: routeDays(ctx, now), cfg: { share: shareRoute(), pver: +props().getProperty('PRICE_V') || 0 } };   // v35: rd — маршрут на день; cfg.share — «Общий маршрут» открыт торговым   // v35: rd — маршрут на день
 }
 const isD = v => Object.prototype.toString.call(v) === '[object Date]', ms = v => isD(v) ? v.getTime() : (+v || 0);
-function ordersIn(from, to, undo, now) { // заявки, созданные в [from, to). Читаем только нужный участок листа, а не всё подряд
-  const s = sh('Заявки'), n = s.getLastRow(); if (n < 2) return [];
-  const A = s.getRange(2, 1, n - 1, 1).getValues(), D = 864e5; let a = -1, b = -1;   // колонка A — время записи на сервере (позже или равно времени создания)
-  for (let i = 0; i < A.length; i++) { const t = ms(A[i][0]); if (a < 0 && t >= from - D) a = i; if (t < to + 3 * D) b = i }   // запас: часы телефона и заявки, отправленные с задержкой
-  if (a < 0 || b < a) return [];
+function ordersIn(from, to, undo, now) { // заявки с датой оформления в [from, to). v40: отбор по колонке P (у старых строк без неё — по времени записи), как в «Итогах». Раньше — по времени записи с запасом 3 дня, и внесённые задним числом терялись
+  const s = ordSheet(), n = s.getLastRow(); if (n < 2) return [];
+  const A = s.getRange(2, 1, n - 1, 1).getValues(), P = s.getRange(2, 16, n - 1, 1).getValues(), D = 864e5, want = new Set(), bl = [];
+  A.forEach((x, i) => { const p = +P[i][0] || 0, t = ms(x[0]); if (p ? p < from || p >= to : t < from - D || t >= to + 3 * D) return;
+    want.add(i); const b = bl[bl.length - 1]; if (b && i - b[1] <= 30) b[1] = i; else bl.push([i, i]) });   // читаем только нужные участки листа, а не всё подряд
   const rows = [];
-  s.getRange(a + 2, 1, b - a + 1, 14).getValues().forEach(r => {
+  bl.forEach(([a, b]) => s.getRange(a + 2, 1, b - a + 1, 14).getValues().forEach((r, j) => { if (!want.has(a + j)) return;
     const dl = (+r[13] || 0) || (isD(r[12]) ? r[12].getTime() : 0); if (dl && now - dl > undo) return;   // время удаления: число из колонки N (запасной вариант — дата из M)
-    try { const o = JSON.parse(r[11]); if (!o || typeof o != 'object') return; const t = +o.ts || ms(r[0]); if (t < from || t >= to) return;
-      o.trader = T(r[2]); o.del = dl; o.rg = ms(r[0]); if (dl) { const m = /\s·\s(.+)$/.exec(isD(r[12]) ? '' : T(r[12])); o.dby = m ? m[1].trim() : '' } rows.push(o) } catch (_) {} });   // владелец — всегда из колонки «Торговый», а не из JSON
+    try { const o = JSON.parse(r[11]); if (!o || typeof o != 'object') return; const t = +P[a + j][0] || +o.ts || ms(r[0]); if (t < from || t >= to) return;
+      o.trader = T(r[2]); o.del = dl; o.rg = ms(r[0]); if (dl) { const m = /\s·\s(.+)$/.exec(isD(r[12]) ? '' : T(r[12])); o.dby = m ? m[1].trim() : '' } rows.push(o) } catch (_) {} }));   // владелец — всегда из колонки «Торговый», а не из JSON
   return rows;
 }
 
@@ -205,10 +217,11 @@ function nameCands(shops, name, city) {  // магазины, подходящи
 }
 // Запись значений. Строка, которую таблица приняла бы за формулу (=, +, -, @), сохраняется как текст: ячейке заранее ставится текстовый формат
 const dng = v => typeof v == 'string' && /^[=+\-@\t\r]/.test(v);
+const asTxt = v => dng(v) || (typeof v == 'string' && !/^\d{4}-\d\d-\d\d$/.test(v) && (/^\s*[\d.,]/.test(v) || /^\s*(true|false|истина|ложь)\s*$/i.test(v)));   // v40: «24/7», «5-10», «8 марта», «007» таблица превращает в дату или число. Даты «2026-10-16» — как раньше (их читает dstr)
 function wr(s, r, c, rows) {
   const n = rows.length, m = rows[0].length; if (r + n - 1 > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), r + n - 1 - s.getMaxRows());
   const g = s.getRange(r, c, n, m);
-  if (rows.some(x => x.some(dng))) { const f = g.getNumberFormats(); rows.forEach((x, i) => x.forEach((v, j) => { if (dng(v)) f[i][j] = '@' })); g.setNumberFormats(f) }
+  if (rows.some(x => x.some(asTxt))) { const f = g.getNumberFormats(); rows.forEach((x, i) => x.forEach((v, j) => { if (asTxt(v)) f[i][j] = '@' })); g.setNumberFormats(f) }
   g.setValues(rows);
 }
 const ap = (s, row) => wr(s, s.getLastRow() + 1, 1, [row]);   // вместо appendRow
@@ -409,14 +422,14 @@ function adminOp(a, ctx) {                // всё административн
       return yes({ promo: readPromo().map(x => x.k) }) }) }
   if (a.op == 'price') return withLock(() => priceOp(a, me));   // v39: товары прайса — добавить, снять с продажи, вернуть, изменить цены
   if (a.op == 'ownersDry') return Object.assign({ ok: 1 }, ownersReport());
-  if (a.op == 'ownersApply') return withLock(() => ownersApply(a, me));
+  if (a.op == 'ownersApply') try { return withLock(() => ownersApply(a, me)) } finally { aggDrop() }
   if (a.op == 'recDry' || a.op == 'recApply') { const apply = a.op == 'recApply'; if (apply && a.confirm !== true) return no('confirm');   // сверка старых данных — то же, что в меню таблицы
-    return withLock(() => { const rep = reconcile_(apply); if (apply) { writeReport_(rep); audit(me, 'admin_reconcile', '', 'изменений: ' + rep.changes) }   // проверка из приложения ничего не пишет, даже отчёт
+    return withLock(() => { const rep = reconcile_(apply); if (apply) { aggDrop(); writeReport_(rep); audit(me, 'admin_reconcile', '', 'изменений: ' + rep.changes) }   // проверка из приложения ничего не пишет, даже отчёт
       return yes({ counts: rep.counts, changes: rep.changes }) }) }
   return withLock(() => {
     const list = readTraders(), others = n => list.filter(x => x.role == 'admin' && active(x) && !same(x.n, n)).length;
     if (a.op == 'add') { const n = vName(a.name); if (!n) return no('invalid', 'name'); if (list.some(x => same(x.n, n))) return no('exists');
-      const role = a.role == 'admin' ? 'admin' : 'trader'; ap(trSheet(), [n, role, 0, '', '', '', '', '']); audit(me, 'admin_add', n, role); return yes() }
+      const role = a.role == 'admin' ? 'admin' : 'trader'; ap(trSheet(), [n, role, Math.floor((Date.now() - 1767225600000) / 1000), '', '', '', '', '']); audit(me, 'admin_add', n, role); return yes() }
     const name = str(a.profile, 60), row = name ? findTrader(name, list) : null; if (!row) return no('not_found');
     if (a.op == 'invite') { if (row.role == 'admin' && active(row) && !others(row.n)) return no('last_admin');   // иначе потерянный ответ оставил бы систему без администратора; для этого случая есть меню таблицы
       const r = mkInvite(row.n, me); return r ? yes(r) : no('not_found') }
@@ -607,7 +620,8 @@ function editOrder(s, row, o, adm, by, bed, as) { // заменяет содер
   s.getRange(row, 15, 1, 2).setValues([[sid, ts]]); if (ts != created) setLogTs('oc:' + v[1], ts);   // событие «заявка создана» в ленте магазина переезжает на новую дату
   avFix(T(v[1]), { sid, shop: o.h.s, who: nOwn, ts });   // v37: автовизит едет вместе с заявкой (другая точка, владелец, время)
   recalcShops([sid, oldSid]);                                                       // при переносе A→B пересчитываются оба магазина
-  return same_ ? { ok: 1, applied: true, dup: true, sid, tr: nOwn } : { ok: 1, applied: true, sid, tr: nOwn };
+  const dl = (+v[13] || 0) || (isD(v[12]) ? v[12].getTime() : 0);                    // v40: заявку тем временем удалили — правка записана, но приложение должно об этом сказать
+  return Object.assign({ ok: 1, applied: true, sid, tr: nOwn }, same_ ? { dup: true } : {}, dl ? { del: dl } : {});
 }
 function orderOp(x, ctx) {               // удаление / возврат заявки: {id, del (мс; 0 — вернуть), trader, at (когда пользователь нажал)}
   if (!x || typeof x != 'object') return no('invalid', 'op');
@@ -683,15 +697,18 @@ function upShop(n, c, a, id, ty) {           // находит магазин (�
   if (x) { if (!x.c && c) wr(s, x.r, 2, [[c]]); if (!x.a && a) wr(s, x.r, 3, [[a]]);
     if (!x.id) s.getRange(x.r, 4).setValue(id && !list.some(y => y.id == id) ? String(id) : newId());
     return x.r }
+  if (id) { const r = backShop(id, ''); if (r) return r }   // v40: магазин удалили, а с другого телефона пришла запись о нём — возвращаем со всеми данными, а не пустым
   ap(s, [n, c || '', a || '', id && !list.some(y => y.id == id) ? String(id) : newId()]);
   if (ty) s.getRange(s.getLastRow(), 16).setValue(String(ty));
   return s.getLastRow();
 }
+const fl = f => Array.isArray(f) && f.length ? f.map(String).slice(0, 10) : null;   // v40: старое приложение f не присылает — пишем все поля, как раньше
 function shopOp(x, ctx, ST) {                // правки магазинов: каждое поле проверяется; статус записывается от имени проверенного профиля
   if (!x || typeof x != 'object') return no('invalid', 'shop');
   const now = Date.now(), op = T(x.op), id = str(x.id, 64); if (id === null || (id && !ID_RE.test(id))) return no('invalid', 'id');
   if (op == 'days' || op == 'owner' || op == 'vat' || op == 'geo' || op == 'geodel' || op == 'rday') return shopFieldOp(op, id, x, ctx, now, ST);   // v35: rday — маршрут на день   // v31: поля маршрута, режима цен и места — каждое отдельной операцией; v32: geodel — удалить место (администратор)
-  if (op == 'del') { if (!id) return no('invalid', 'id'); delShop(id); return yes() }
+  if (op == 'del') { if (!id) return no('invalid', 'id'); delShop(id, ctx.user); return yes() }
+  if (op == 'undel') { if (!id) return no('invalid', 'id'); if (readShops().some(y => y.id == id)) return yes({ dup: true }); return backShop(id, ctx.user) ? yes() : no('not_found') }   // v40: вернуть удалённый магазин
   const n = str(x.n, 120), c = str(x.c, 60), a = str(x.a, 300); if (!n) return no('invalid', 'name'); if (c === null || a === null) return no('invalid', 'address');
   const ty = str(x.ty, 30); if (ty === null || (ty && TYPES.indexOf(ty) < 0)) return no('invalid', 'ty');
   if (op == 'edit') { const old = str(x.old, 120); if (old === null) return no('invalid', 'old'); editShop(old, n, c, a, id, x.ty === undefined ? undefined : ty); return yes() }
@@ -703,12 +720,12 @@ function shopOp(x, ctx, ST) {                // правки магазинов:
     setStatus({ n, c, a, id, st, nt, by: w.name, at, rid }); return yes() }
   if (op == 'info') { const ct = str(x.ct, 100), tl = str(x.tl, 40), rg = str(x.rg, 100); if (ct === null || tl === null || rg === null) return no('invalid', 'info');
     const ul = x.ul === undefined ? undefined : str(x.ul, 120); if (ul === null) return no('invalid', 'ul');   // v33: юрлицо; старый клиент его не присылает — колонка не трогается
-    setInfo({ n, c, a, id, ct, tl, rg, ul }); return yes() }
+    setInfo({ n, c, a, id, ct, tl, rg, ul, f: fl(x.f) }); return yes() }
   if (op == 'note') { const nb = str(x.nb, 2000, true); if (nb === null) return no('invalid', 'nb'); if (!id) return no('invalid', 'id');   // v35: заметки о точке (колонка AB) — только у существующего магазина по ID
     const sp = readShops().find(y => y.id == id); if (!sp) return no('not_found'); wr(shopSheet(), sp.r, 28, [[nb]]); return yes({ nb }) }
   if (op == 'meta') { const fq = str(x.fq, 500); if (fq === null) return no('invalid', 'fq');
     let pl = 0; if (x.pl != null && x.pl !== '' && +x.pl !== 0) { if (!rng(x.pl, 946684800000, now + 5 * 365 * 864e5)) return no('invalid', 'pl'); pl = +x.pl }   // от 2000 года до +5 лет: старый невыполненный план — не ошибка
-    setMeta({ n, c, a, id, ty, pl, fq }); return yes() }
+    setMeta({ n, c, a, id, ty, pl, fq, f: fl(x.f) }); return yes() }
   if (op) return no('invalid', 'op');
   upShop(n, c, a, id, ty); return yes();
 }
@@ -762,10 +779,22 @@ function shopFieldOp(op, id, x, ctx, now, ST) {   // ST — общее сост�
   }
   return no('invalid', 'op');
 }
-function delShop(id) {                   // удаляет магазин только по ID; с неизвестным ID не делает ничего (повтор безопасен)
+function delShop(id, by) {               // удаляет магазин только по ID; с неизвестным ID не делает ничего (повтор безопасен). v40: вся строка — в журнал, по ней магазин можно вернуть
   id = T(id); if (!id) return;
-  const s = shopSheet(), list = readShops();
-  list.filter(x => x.id == id).map(x => x.r).sort((a, b) => b - a).forEach(r => s.deleteRow(r));
+  const s = shopSheet(), list = readShops().filter(x => x.id == id); if (!list.length) return;
+  const x = list[0]; jlog({ id: 'sd:' + id + ':' + Date.now().toString(36), shop: x.n, sid: id, who: by || '', kind: 'shop_del', val: x.n, nt: [x.c, x.a].filter(Boolean).join(', '), hist: { row: s.getRange(x.r, 1, 1, SHOP_HEAD.length).getValues()[0] } });
+  list.map(y => y.r).sort((a, b) => b - a).forEach(r => s.deleteRow(r));
+}
+const delRec = id => { const L = readJournal().filter(j => j.sid == id && /^shop_(un)?del$/.test(j.kind)), j = L[L.length - 1]; return j && j.kind == 'shop_del' ? j : null };   // запись об удалении, если магазин с тех пор не возвращали
+function backShop(id, by) {              // возвращает удалённый магазин со всеми данными; номер строки или 0. by пусто — сервер вернул сам: пришла новая запись об этой точке
+  const j = delRec(id); if (!j) return 0; let row; try { row = JSON.parse(j.hist).row } catch (_) {} if (!Array.isArray(row) || T(row[3]) != id) return 0;
+  const s = shopSheet(); ap(s, SHOP_HEAD.map((h, i) => row[i] == null ? '' : i == 25 && row[i] ? new Date(row[i]) : row[i]));   // колонка Z («Место: когда») — дата
+  jlog({ id: 'su:' + id + ':' + Date.now().toString(36), shop: j.shop, sid: id, who: by || '', kind: 'shop_undel', val: j.shop, nt: by ? '' : 'сам: пришла новая запись об этой точке' }); recalcShops([id]); return s.getLastRow();
+}
+function delList() {                     // удалённые за 90 дней и не возвращённые магазины — для администратора
+  const ids = new Set(readShops().map(x => x.id)), m = {}, from = Date.now() - 90 * 864e5;
+  readJournal().forEach(j => { if (j.kind == 'shop_del') m[j.sid] = j; else if (j.kind == 'shop_undel') delete m[j.sid] });
+  return Object.keys(m).map(k => m[k]).filter(j => j.ts >= from && !ids.has(j.sid)).sort((p, q) => q.ts - p.ts).slice(0, 100).map(j => ({ id: j.sid, n: j.shop, a: j.nt, by: j.who, ts: j.ts }));
 }
 function editShop(old, n, c, a, id, ty) {    // меняет название, город и адрес (ID, статус и контакты сохраняются)
   const s = shopSheet(), x = findShop(readShops(), id, old);
@@ -778,10 +807,14 @@ function setStatus(x) {                  // статус магазина + за
   if (at >= (+s.getRange(r, 8).getValue() || 0)) wr(s, r, 5, [[x.st || '', x.nt || '', x.by || '', at]]);   // старая отметка из офлайн-очереди не затирает более новую
   jlog({ id: x.rid || newId(), shop: x.n, sid, who: x.by, kind: 'status', val: x.st || '', nt: x.nt || '', ts: at });
 }
+function setSome(r, x, cols) {            // v40: x.f — какие поля человек менял; остальные ячейки не трогаем
+  const s = shopSheet(); cols.forEach(([k, c, v]) => { if (x.f.indexOf(k) >= 0) wr(s, r, c, [[v]]) }) }
 function setInfo(x) {                    // контакт, телефон, район; v33 — юрлицо
+  if (x.f) { const r = upShop(x.n, x.c, x.a, x.id); if (r) setSome(r, x, [['ct', 9, x.ct || ''], ['tl', 10, x.tl || ''], ['rg', 11, x.rg || ''], ['ul', 27, x.ul || '']]); return }
   const r = upShop(x.n, x.c, x.a, x.id); if (r) { wr(shopSheet(), r, 9, [[x.ct || '', x.tl || '', x.rg || '']]); if (x.ul !== undefined) wr(shopSheet(), r, 27, [[x.ul || '']]) }   // v33: AA — юрлицо
 }
 function setMeta(x) {                    // тип точки, запланированный визит (мс, 0 — нет), открытый вопрос
+  if (x.f) { const r = upShop(x.n, x.c, x.a, x.id); if (r) setSome(r, x, [['ty', 16, String(x.ty || '')], ['pl', 17, +x.pl || ''], ['fq', 18, String(x.fq || '')]]); return }
   const r = upShop(x.n, x.c, x.a, x.id, x.ty); if (r) wr(shopSheet(), r, 16, [[String(x.ty || ''), +x.pl || '', String(x.fq || '')]]);
 }
 

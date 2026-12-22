@@ -6,7 +6,7 @@
    Поэтому при выпуске C, <meta name="ver"> и VER меняются ВМЕСТЕ: не совпали — новая версия не установится, у всех останется прежняя.
    Фото товаров (папка img/) — в отдельном кэше IMG без версии в имени: выпуск его не стирает. Фото отдаётся из кэша сразу, в фоне обновляется (v36.3).
    Кэш фото при выпуске чистится от полноразмерных оригиналов: показываются лёгкие копии img/t/ и img/z/ (WebP). */
-const C = 'ab-v39-2', IMG = 'ab-img', V = C.slice(4).replace('-', '.');
+const C = 'ab-v40-0', IMG = 'ab-img', V = C.slice(4).replace('-', '.');
 const A = ['./', 'index.html', 'styles.css', 'app.js', 'logo.jpg', 'favicon.ico', 'favicon-32.png', 'manifest.webmanifest',
   'fonts/onest-cyrillic.woff2', 'fonts/onest-latin.woff2', 'fonts/onest-latin-ext.woff2', 'fonts/onest-cyrillic-ext.woff2'];   // иконки установки (icon-*.png) в кэш не кладём: нужны только при установке на экран, их берёт сам браузер
 const ROOT = new URL('./', self.location.href).pathname, SHELL = new Set(A.map(u => new URL(u, self.location.href).pathname));

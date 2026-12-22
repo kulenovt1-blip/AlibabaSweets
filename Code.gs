@@ -782,14 +782,14 @@ function shopFieldOp(op, id, x, ctx, now, ST) {   // ST — общее сост�
 function delShop(id, by) {               // удаляет магазин только по ID; с неизвестным ID не делает ничего (повтор безопасен). v40: вся строка — в журнал, по ней магазин можно вернуть
   id = T(id); if (!id) return;
   const s = shopSheet(), list = readShops().filter(x => x.id == id); if (!list.length) return;
-  const x = list[0]; jlog({ id: 'sd:' + id + ':' + Date.now().toString(36), shop: x.n, sid: id, who: by || '', kind: 'shop_del', val: x.n, nt: [x.c, x.a].filter(Boolean).join(', '), hist: { row: s.getRange(x.r, 1, 1, SHOP_HEAD.length).getValues()[0] } });
+  const x = list[0]; jlog({ id: 'sd:' + id + ':' + Date.now().toString(36) + rndHex(3), shop: x.n, sid: id, who: by || '', kind: 'shop_del', val: x.n, nt: [x.c, x.a].filter(Boolean).join(', '), hist: { row: s.getRange(x.r, 1, 1, SHOP_HEAD.length).getValues()[0] } });
   list.map(y => y.r).sort((a, b) => b - a).forEach(r => s.deleteRow(r));
 }
 const delRec = id => { const L = readJournal().filter(j => j.sid == id && /^shop_(un)?del$/.test(j.kind)), j = L[L.length - 1]; return j && j.kind == 'shop_del' ? j : null };   // запись об удалении, если магазин с тех пор не возвращали
 function backShop(id, by) {              // возвращает удалённый магазин со всеми данными; номер строки или 0. by пусто — сервер вернул сам: пришла новая запись об этой точке
   const j = delRec(id); if (!j) return 0; let row; try { row = JSON.parse(j.hist).row } catch (_) {} if (!Array.isArray(row) || T(row[3]) != id) return 0;
   const s = shopSheet(); ap(s, SHOP_HEAD.map((h, i) => row[i] == null ? '' : i == 25 && row[i] ? new Date(row[i]) : row[i]));   // колонка Z («Место: когда») — дата
-  jlog({ id: 'su:' + id + ':' + Date.now().toString(36), shop: j.shop, sid: id, who: by || '', kind: 'shop_undel', val: j.shop, nt: by ? '' : 'сам: пришла новая запись об этой точке' }); recalcShops([id]); return s.getLastRow();
+  jlog({ id: 'su:' + id + ':' + Date.now().toString(36) + rndHex(3), shop: j.shop, sid: id, who: by || '', kind: 'shop_undel', val: j.shop, nt: by ? '' : 'сам: пришла новая запись об этой точке' }); recalcShops([id]); return s.getLastRow();
 }
 function delList() {                     // удалённые за 90 дней и не возвращённые магазины — для администратора
   const ids = new Set(readShops().map(x => x.id)), m = {}, from = Date.now() - 90 * 864e5;

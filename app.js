@@ -19,7 +19,7 @@ const DEMO = [['Финики','Финики FINDI caramel','150г','1704','1976'
 
 /* ============ 2. ХЕЛПЕРЫ И СОСТОЯНИЕ ============ */
 /* Версия сборки: должна совпадать с <meta name="ver"> в index.html. Если файлы на хостинге разных версий — покажем красную плашку. */
-const VER = '39.1';
+const VER = '39.2';
 const NEED = 36;   // нужная версия Code.gs на сервере
 { const m = document.querySelector('meta[name=ver]');
   if (!m || m.content != VER) document.body.insertAdjacentHTML('afterbegin', '<div style="background:#C82B27;color:#fff;padding:12px;font-weight:800">Файлы сайта разных версий. Загрузите ВСЕ файлы из архива заново (index.html, styles.css, app.js, sw.js) и обновите страницу дважды.</div>') }
@@ -38,7 +38,18 @@ const ico = (n, s = 18) => `<svg class="i" width="${s}" height="${s}" viewBox="0
   q('#ic-route', ico('pin', 24)); q('#ic-main', ico('bag', 24)); q('#ic-hist', ico('clock', 24)); q('#drbi', ico('user', 24)); q('#clr', ico('trash', 20)); q('.si', ico('search', 18)) }
 const ghost = new Proxy(function () {}, { get: (t, k) => k == Symbol.toPrimitive ? () => '' : ghost, set: () => true, apply: () => ghost });   // заглушка вместо отсутствующего элемента — страница не падает целиком
 const $ = s => document.querySelector(s) || ghost;
-const LS = (k, v) => { if (v !== undefined) return localStorage.setItem(k, JSON.stringify(v)); try { return JSON.parse(localStorage.getItem(k) || 'null') } catch (e) { return null } };   // битые сохранённые данные не должны ронять приложение
+/* v39.2. Приложение открыто дважды (значок и вкладка): память телефона у окон общая, а очередь отправки каждое окно держит у себя — и одно стирало неотправленные заявки другого.
+   Работает только окно, открытое последним: его номер лежит в ключе win. Остальные ничего не записывают и не отправляют и предлагают «Продолжить здесь» (перезапуск) */
+const WIN = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); let winOff = false, winChk = true;
+if (document.prerendering === true) { winOff = true; document.addEventListener('prerenderingchange', () => location.reload(), { once: true }) }   // Chrome готовит страницу заранее, её ещё никто не видит: рабочее место у открытого окна не забираем
+else try { localStorage.setItem('win', WIN) } catch (_) { winChk = false }
+function winOk() { // это окно рабочее?
+  if (winOff) return false; if (!winChk || localStorage.getItem('win') === WIN) return true;
+  winOff = true; winShow(); return false }
+function winShow() { const d = document.createElement('div'); d.id = 'winx'; if (d.setAttribute) d.setAttribute('role', 'alertdialog');
+  d.innerHTML = '<div class="winb"><b>Приложение открыто в другом окне</b><p>Здесь оно остановлено, чтобы заявки не потерялись. Работайте в том окне или продолжите здесь.</p><button class="send" data-a="winre">Продолжить здесь</button></div>'; document.body.appendChild(d) }
+const LSrm = k => { if (winOk()) localStorage.removeItem(k) };
+const LS = (k, v) => { if (v !== undefined) return winOk() ? localStorage.setItem(k, JSON.stringify(v)) : undefined; try { return JSON.parse(localStorage.getItem(k) || 'null') } catch (e) { return null } };   // битые сохранённые данные не должны ронять приложение
 const esc = s => String(s == null ? '' : s).replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');   // для текста и для значений атрибутов в кавычках (включая одинарные)
 const mk = n => { try { if (!performance.getEntriesByName(n).length) performance.mark(n) } catch (_) {} };   // v36.5: метки времени запуска для диагностики (первая отметка каждого имени; почти бесплатно)
 const nz = v => { const x = typeof v == 'number' ? v : parseFloat(v); return Number.isFinite(x) ? x : 0 };   // число для вывода и расчётов: всё, что числом не является, становится 0 и в разметку не попадает
@@ -68,6 +79,11 @@ const nextFri = (t = Date.now()) => { const d = new Date(t); d.setHours(12, 0, 0
 const ordT = () => H.t > 0 && H.t <= Date.now() ? H.t : Date.now();   // время заявки: указанное вручную («Время заявки») или «сейчас»
 const minD = () => locIso(Date.now() - 60 * 864e5);                     // вручную дату поставки можно выбрать не раньше 60 дней назад
 const fixDate = () => { if (!H.d || !H.dm) { H.d = nextFri(ordT()); H.dm = 0 } };   // dm=1 — дату выбрали вручную (её не трогаем, даже если прошла: спросим при отправке)
+/* v39.2. Время, дата поставки и «от имени» относятся только к одной заявке. Правка, черновик и очистка сбрасывают их вместе с товарами:
+   раньше они оставались, и следующая, новая заявка молча получала чужую дату, время и торгового */
+const endOrd = () => { eo = ''; eob = null; H.as = ''; asOpen = false; H.t = 0; H.dm = 0; fixDate() };
+// v39.2: приложение могли не закрывать со вчерашнего дня. Автоматическую дату поставки пересчитываем при возврате и перед отправкой (первая заявка в пятницу уходила «на сегодня»). true — дата сменилась
+function dayRoll() { if (eo || H.dm) return false; const d0 = H.d; fixDate(); if (H.d == d0) return false; save(); fill(); bar(); if (view == 'cart') cartView(); return true }
 function pickD(v) { // v34: ручной выбор даты поставки. Пусто — снова автоматически; раньше 60 дней или раньше дня заявки — не принимаем, прежняя дата остаётся
   if (!v) { H.dm = 0; fixDate(); return }
   if (v < minD() && !eo) return say('Дату поставки можно выбрать не раньше чем за 60 дней до сегодня.');
@@ -147,7 +163,7 @@ const lostT = L => L.map(k => { const [n, g] = k.split('|'); return n + (g ? ' (
 const lostSay = () => { const L = lost(); if (L.length) say('Нет в прайсе: ' + lostT(L) + '\nВ заявку ' + (L.length > 1 ? 'эти товары не войдут' : 'этот товар не войдёт') + '. Если название изменилось, добавьте товар заново из каталога.') };
 const total = () => Math.round(lines().reduce((s, p) => s + price(p) * qty(p), 0));
 const final = () => Math.round(total() * (1 - disc / 100));
-const save = () => { if (!Object.keys(cart).length) msw = ''; if (!eo) eob = null; LS('cart', cart); LS('disc', disc); LS('hdr', H); LS('eo', eo); LS('eob', eob); LS('msw', msw) };   // корзина пуста — отметка «режим переключали» больше не нужна
+const save = () => { if (!Object.keys(cart).length) { msw = ''; if (pcm) { pcm = ''; LS('pcm', pcm) } } if (!eo) eob = null; LS('cart', cart); LS('disc', disc); LS('hdr', H); LS('eo', eo); LS('eob', eob); LS('msw', msw) };   // корзина пуста — отметка «режим переключали» больше не нужна
 
 /* ============ 3. ПРАЙС ИЗ GOOGLE ТАБЛИЦЫ ============ */
 function parseCSV(t) { // разбор CSV с кавычками
@@ -176,10 +192,13 @@ function colMap(rows) {
   h.forEach((x, i) => { if (/ретро/.test(x)) m.pt = i; else if (/ндс/.test(x)) { if (/без/.test(x)) m.pn = i; else m.pv = i } else if (/^цена/.test(x) && m.pn < 0) m.pn = i });   // v38: «Ретро-цена» — цена с НДС по ретро-условиям; заголовок без «НДС» и не с «Цена…», иначе старые версии примут её за обычную цену
   return m.n < 0 || (m.pn < 0 && m.pv < 0) ? { c: 0, n: 1, g: 2, pn: 3, pv: 4, u: 5, f: 6, pt: -1 } : m;
 }
+let dupL = [];   // v39.2: товары, у которых в прайсе больше одной строки в продаже
 let offRaw = [], hasRt = false;   // v39: offRaw — строки прайса с отметкой в колонке «Снят»; hasRt — в прайсе есть колонка «Ретро-цена»
 const toProducts = rows => { const m = colMap(rows), v = (r, i) => i >= 0 ? String(r[i] || '') : ''; hasVat = m.pv >= 0; hasRt = m.pt >= 0; const isOff = r => !/^(|нет|no|0|-|false|ложь)$/i.test(v(r, m.o).trim()), all = rows.slice(1).filter(r => v(r, m.n).trim() && (num(v(r, m.pn)) > 0 || num(v(r, m.pv)) > 0)).map(r =>
     ({ c: v(r, m.c).trim() || 'Прочее', n: v(r, m.n).trim(), g: v(r, m.g).trim(), pn: num(v(r, m.pn)), pv: num(v(r, m.pv)), pt: num(v(r, m.pt)), pr: 0, u: v(r, m.u).trim() || 'шт', f: photo(v(r, m.f)), pc: /^(да|yes|y|1|\+|x|true)$/i.test(v(r, m.h).trim()), hot: false, pm: false, off: isOff(r) }));
-  offRaw = all.filter(p => p.off); return all.filter(p => !p.off) };
+  offRaw = all.filter(p => p.off); const seen = new Set(), on = []; dupL = [];
+  all.forEach(p => { if (p.off) return; const k = pid(p); if (seen.has(k)) dupL.push(p); else { seen.add(k); on.push(p) } });   // v39.2: две одинаковые строки — один товар (первая): раньше он входил в заявку дважды, и сумма удваивалась
+  return on };
 /* v39. Правки прайса, сделанные с этого телефона: Google обновляет опубликованный CSV с задержкой, поэтому до его обновления показываем то, что подтвердил сервер.
    px — [{ k, p — товар целиком, off, at }]. Правка забывается, когда свежий CSV с ней совпал или прошло 30 минут (дальше прав прайс) */
 let offL = [], px = Array.isArray(LS('px')) ? LS('px').filter(x => x && x.k && x.p) : [];
@@ -198,20 +217,30 @@ let rtAp = false;   // с каким состоянием ретро после�
 let rkAp = null;   // 38.1: была ли кнопка «Ретро» в шапке при последней прорисовке (прайс и версия сервера приходят позже первой прорисовки)
 const segSync = () => { if (retroOK() !== rkAp) drawSeg() };
 const applyMode = () => { rtAp = rtOn(); P.forEach(p => p.pr = S.mode == 'vat' ? (rtOn() && p.pt > 0 ? p.pt : p.pv) : p.pn); segSync() };   // pr — актуальная цена в выбранном режиме (0 = не указана)
-async function load() {
-  let rows, err = '';
+const PR_MS = 2e4, PR_OLD = 9e5; let prP = null, prAt = 0, prTry = 0;   // v39.2: ждём прайс не дольше 20 с; старше 15 минут — перечитываем (при возврате в приложение и после отправки), но не чаще раза в минуту. prAt — последняя удача, prTry — попытка
+function load(bg) { return prP || (prP = load0(bg).finally(() => { prP = null })) }
+// v39.2: цены в начатой заявке. pcm — что изменилось; показываем плашкой в оформлении, пока не нажмут «Понятно» или заявка не уйдёт
+let pcm = typeof LS('pcm') == 'string' ? LS('pcm') : '';
+const cartP = () => ({ sum: total(), m: Object.fromEntries(lines().map(p => [pid(p), price(p)])) });
+function priceMoved(z, why) { const L = lines().filter(p => z.m[pid(p)] !== undefined && z.m[pid(p)] != price(p)); if (!L.length) return;
+  pcm = why + ': ' + L.slice(0, 3).map(p => p.n + (p.g ? ' ' + p.g : '') + ' ' + fm(z.m[pid(p)]) + ' → ' + tg(price(p))).join('; ') + (L.length > 3 ? ' и ещё ' + (L.length - 3) : '') + '. Сумма была ' + tg(z.sum) + ', стала ' + tg(total()) + '.'; LS('pcm', pcm);
+  toast('Цены в заявке изменились: было ' + tg(z.sum) + ', стало ' + tg(total())); if (view == 'cart') cartView() }
+async function load0(bg) {   // bg — обновление в фоне: если не вышло, молчим и работаем с прежним прайсом
+  let rows, err = ''; prTry = Date.now();
   const cached = LS('prod2'); let early = false;
   if (CFG.SHEET_CSV && !P.length && Array.isArray(cached)) { const e0 = toProducts(cached); if (e0.length) { P = pxMix(e0, offRaw); applyMode(); applyFlags(); drawChips(); drawList(); mk('ab-list'); bar(); early = true } }   // v36.6: прайс уже сохранён на телефоне — каталог показываем сразу, не дожидаясь сети; свежий прайс догрузится ниже
   if (CFG.SHEET_CSV) {
     try {
-      mk('ab-csv0'); const r = await fetch(CFG.SHEET_CSV, { cache: 'no-store' }), t = await r.text(); mk('ab-csv1');
+      mk('ab-csv0'); const ac = typeof AbortController == 'function' ? new AbortController() : null; let tm = 0;
+      const get = async () => { const r = await fetch(CFG.SHEET_CSV, ac ? { cache: 'no-store', signal: ac.signal } : { cache: 'no-store' }); return [r, await r.text()] };
+      const [r, t] = await Promise.race([get(), new Promise((_, no) => { tm = setTimeout(() => { no(new Error('Google не ответил за ' + PR_MS / 1000 + ' секунд')); if (ac) ac.abort() }, PR_MS); if (tm && tm.unref) tm.unref() })]).finally(() => clearTimeout(tm)); mk('ab-csv1');
       if (!r.ok || /<html|<!doctype/i.test(t.slice(0, 300))) throw new Error('ссылка ведёт не на CSV. Нужна ссылка из «Опубликовать в интернете» → формат CSV');
       rows = parseCSV(t);
       if (!toProducts(rows).length) throw new Error('в таблице нет строк с названием и ценой (проверьте порядок колонок и заголовок в 1-й строке)');
-      LS('prod2', rows);
-    } catch (e) { err = e.message == 'Failed to fetch' ? (location.protocol == 'file:' ? 'страница открыта как файл (file://) — браузер блокирует запросы к Google. Откройте сайт по ссылке с хостинга (https://)' : 'браузер не смог загрузить таблицу (адрес страницы: ' + location.origin + '). Возможна блокировка расширением, VPN или встроенным браузером мессенджера — откройте ссылку в Chrome') : e.message; rows = LS('prod2'); }
+      LS('prod2', rows); prAt = Date.now();
+    } catch (e) { if (bg && P.length) return e.message || 'ошибка'; err = e.message == 'Failed to fetch' ? (location.protocol == 'file:' ? 'страница открыта как файл (file://) — браузер блокирует запросы к Google. Откройте сайт по ссылке с хостинга (https://)' : 'браузер не смог загрузить таблицу (адрес страницы: ' + location.origin + '). Возможна блокировка расширением, VPN или встроенным браузером мессенджера — откройте ссылку в Chrome') : e.message; rows = LS('prod2'); }
   }
-  if (!(early && !px.length && JSON.stringify(rows) === JSON.stringify(cached))) { P = mkP(rows || LS('prod2') || [[], ...DEMO], !err && !!CFG.SHEET_CSV); applyMode(); applyFlags(); drawChips(); drawList(); mk('ab-list'); bar() }   // v36.6: прайс не изменился — список не перерисовываем (не сбиваем прокрутку и ввод количества)
+  if (!((early || (bg && P.length)) && !px.length && JSON.stringify(rows) === JSON.stringify(cached))) { const z = P.length ? cartP() : null; P = mkP(rows || LS('prod2') || [[], ...DEMO], !err && !!CFG.SHEET_CSV); applyMode(); applyFlags(); drawChips(); drawList(); mk('ab-list'); bar(); if (z && !err) priceMoved(z, 'Прайс обновился') }   // v36.6: прайс не изменился — список не перерисовываем (не сбиваем прокрутку и ввод количества)
   note(err, !CFG.SHEET_CSV, P.filter(p => !p.pn || !p.pv).map(p => p.n));
   return err;   // v33: загрузочный экран узнаёт, загрузился ли прайс
 }
@@ -219,7 +248,8 @@ function note(err, demo, miss = []) { // плашка статуса прайс�
   let n = $('#note'); if (!n) { n = document.createElement('div'); n.id = 'note'; $('#list').before(n) }
   const msg = err ? 'Прайс не загружен: ' + err : demo ? 'Показаны демо-товары: в app.js не указана ссылка на таблицу'
     : !hasVat ? 'В таблице нет колонки «Цена (с НДС)»: режим «С НДС» не работает. Добавьте колонку и нажмите «Настройки» → «Обновить прайс»'
-    : miss.length ? `Не заполнена цена (с НДС или без) у ${miss.length} тов.: ${miss.slice(0, 3).join(', ')}${miss.length > 3 ? '…' : ''}` : '';
+    : miss.length ? `Не заполнена цена (с НДС или без) у ${miss.length} тов.: ${miss.slice(0, 3).join(', ')}${miss.length > 3 ? '…' : ''}`
+    : dupL.length && role == 'admin' ? 'В прайсе две одинаковые строки: ' + dupL.slice(0, 3).map(p => p.n + (p.g ? ' ' + p.g : '')).join(', ') + (dupL.length > 3 ? '…' : '') + '. Работает первая, лишнюю уберите в таблице.' : '';
   n.hidden = !msg; n.className = 'note ' + (err ? 'er' : 'wa'); n.textContent = msg;   // цвета — в styles.css (светлая и тёмная тема)
 }
 
@@ -245,14 +275,17 @@ const ctl = p => { const id = esc(pid(p)), q = qty(p); if (!p.pr) return `<butto
   return q ? `<div class="st"><button data-a="m" data-id="${id}">−</button><input data-q="${id}" inputmode="${frac(p) ? 'decimal' : 'numeric'}" value="${qf(q)}"><button data-a="p" data-id="${id}">+</button></div>`
            : `<button class="add" data-a="p" data-id="${id}">${ico('plus', 18)} В заявку</button>`; };
 function drawCv() { const b = $('#cvb'), l = UI.cv == 'list'; b.innerHTML = ico(l ? 'grid' : 'menu', 20) + '<span>' + (l ? 'Плитка' : 'Список') + '</span>'; if (b.setAttribute) b.setAttribute('aria-label', l ? 'Показать каталог плиткой' : 'Показать каталог списком') }   // кнопка показывает, на что переключит
+// v39.2: поиск по названию, граммовке, единице и категории; слова — в любом порядке, «ё» и «е» не различаются, лишние пробелы не мешают
+const hit = (p, q) => { if (!q) return true; const t = norm(p.n + ' ' + p.g + ' ' + p.u + ' ' + p.c); return q.split(' ').every(w => t.includes(w)) };
 function drawList() {
-  const pv = prevMap(), l = P.filter(p => (cat == 'Все' || (cat == FAV ? isFav(p) : cat == HOT ? p.hot : cat == PRM ? p.pm : cat == PRV ? pv.has(pid(p)) : p.c == cat)) && p.n.toLowerCase().includes(Q)), el = $('#list');
-  if (cat == PRV) l.sort((a, b) => pv.get(pid(b)).ts - pv.get(pid(a)).ts);   // «Брал раньше» — сначала то, что брали последним
+  const pv = prevMap(), q = norm(Q), el = $('#list'); let l = P.filter(p => (cat == 'Все' || (cat == FAV ? isFav(p) : cat == HOT ? p.hot : cat == PRM ? p.pm : cat == PRV ? pv.has(pid(p)) : p.c == cat)) && hit(p, q)), wide = false;
+  if (q && !l.length && cat != 'Все') { l = P.filter(p => hit(p, q)); wide = l.length > 0 }   // v39.2: в выбранной вкладке ничего нет — показываем найденное во всём каталоге
+  if (cat == PRV && !wide) l.sort((a, b) => pv.get(pid(b)).ts - pv.get(pid(a)).ts);   // «Брал раньше» — сначала то, что брали последним
   const bdg = p => p.hot || p.pm ? `<span class="pbg">${p.pm ? '<span class="pmb">Продвигаем</span>' : ''}${p.hot ? '<span class="hb">Ходовой</span>' : ''}</span>` : '';
   const pvl = p => { const x = pv.get(pid(p)); return x ? `<span class="pvl">в прошлый раз: ${qf(x.q)} ${esc(p.u)}, ${fd(isoDay(x.ts))}</span>` : '' };
   el.className = UI.cv == 'list' ? 'lst' : 'grid';   // v30: каталог плиткой (2 в ряд, крупное фото) или списком (одна строка на товар, кнопки 56 px)
   const adm9 = canP();   // v39: администратор меняет товар прямо в каталоге
-  el.innerHTML = (adm9 ? `<button class="ghost padd" data-a="pnew">${ico('plus', 20)} Добавить товар</button>` : '') + (l.map((p, i) => `<article class="pc" style="--i:${Math.min(i, 8)}"><button class="fv${isFav(p) ? ' on' : ''}" data-a="fav" data-id="${esc(pid(p))}" aria-label="В избранное">${ico('star', 18)}</button><button class="ph" data-a="zoom" data-src="${esc(picU(p.f, 'z') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" aria-label="Увеличить фото"><img src="${esc(picU(p.f, 't') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" onerror="imgFb(this)" loading="lazy" decoding="async" alt="">${p.g ? `<span class="tag">${esc(p.g)}</span>` : ''}${bdg(p)}</button><div class="pb"><b>${esc(p.n)}</b>${p.g || p.hot || p.pm ? `<span class="gl">${esc([p.g, p.pm ? 'Продвигаем' : '', p.hot ? 'Ходовой' : ''].filter(Boolean).join(' · '))}</span>` : ''}<span class="pr">${p.pr ? tg(p.pr) : '—'} <small>/ ${esc(p.u)}</small>${noRt(p) && p.pr ? ' <small class="nrt">без ретро</small>' : ''}</span>${pvl(p)}<div class="ctl" data-c="${esc(pid(p))}">${ctl(p)}</div>${adm9 ? `<button class="lnk ped" data-a="pe" data-id="${esc(pid(p))}">Изменить</button>` : ''}</div></article>`).join('') || `<p class="empty">${cat == FAV ? 'Нажмите ★ на карточке товара — он появится здесь' : 'Ничего не найдено'}</p>`);
+  el.innerHTML = (adm9 ? `<button class="ghost padd" data-a="pnew">${ico('plus', 20)} Добавить товар</button>` : '') + (wide ? `<p class="m lwide">Во вкладке «${esc(cat)}» не найдено. Показаны все категории.</p>` : '') + (l.map((p, i) => `<article class="pc" style="--i:${Math.min(i, 8)}"><button class="fv${isFav(p) ? ' on' : ''}" data-a="fav" data-id="${esc(pid(p))}" aria-label="В избранное">${ico('star', 18)}</button><button class="ph" data-a="zoom" data-src="${esc(picU(p.f, 'z') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" aria-label="Увеличить фото"><img src="${esc(picU(p.f, 't') || 'logo.jpg')}" data-o="${esc(p.f || 'logo.jpg')}" onerror="imgFb(this)" loading="lazy" decoding="async" alt="">${p.g ? `<span class="tag">${esc(p.g)}</span>` : ''}${bdg(p)}</button><div class="pb"><b>${esc(p.n)}</b>${p.g || p.hot || p.pm ? `<span class="gl">${esc([p.g, p.pm ? 'Продвигаем' : '', p.hot ? 'Ходовой' : ''].filter(Boolean).join(' · '))}</span>` : ''}<span class="pr">${p.pr ? tg(p.pr) : '—'} <small>/ ${esc(p.u)}</small>${noRt(p) && p.pr ? ' <small class="nrt">без ретро</small>' : ''}</span>${pvl(p)}<div class="ctl" data-c="${esc(pid(p))}">${ctl(p)}</div>${adm9 ? `<button class="lnk ped" data-a="pe" data-id="${esc(pid(p))}">Изменить</button>` : ''}</div></article>`).join('') || `<p class="empty">${cat == FAV ? 'Нажмите ★ на карточке товара — он появится здесь' : 'Ничего не найдено'}</p>`);
   el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); // перезапуск анимации
 }
 const nxQ = (p, d) => { const q = qty(p), s = step(p); return fine(p) ? q + d * s : d > 0 ? Math.floor(q / s + 1e-9) * s + s : Math.ceil(q / s - 1e-9) * s - s };   // v38.3: «+»/«−» ведут на сетку шага («кг» — 0,5, «шт» — целые); 2,3 кг → 2,5 / 2; «г», «гр», «л» — как раньше
@@ -392,8 +425,9 @@ function cartView() { // v30: оформление по порядку — ре�
     if (!asOpen && norm(cur) == norm(me)) return `<div class="asl"><span class="m">От имени: <b>${esc(cur)} (я)</b></span><button class="lnk" data-a="asop">изменить</button></div>`;
     return `<div class="sum ck cas"><label class="ckd"><b class="ckl">От имени</b><select id="cas" aria-label="От имени торгового">${names.map(n => `<option value="${esc(n)}" ${n == cur ? 'selected' : ''}>${esc(n)}${n == me ? ' (я)' : ''}</option>`).join('')}</select></label>${norm(cur) != norm(me) ? `<p class="m ckdh">Заявка засчитается торговому «${esc(cur)}»; в журнале будет видно, что оформили вы</p>` : ''}</div>` })() : '';
   const tBlock = `<details class="sc ck"${H.t > 0 || tOpen ? ' open' : ''}><summary>${ico('clock', 22)}<span class="cst">Время заявки<small class="m">${H.t > 0 ? 'указано вручную: ' + ft(H.t) : 'сейчас · менять, если приняли раньше'}</small></span></summary><input type="datetime-local" id="ots" max="${dtl(Date.now())}" value="${dtl(H.t > 0 ? H.t : Date.now())}"><p class="m" style="margin:6px 0 10px">Меняйте, только если заявку приняли раньше, а вносите сейчас.</p></details>`;
-  $('#sb').innerHTML = `<h3 class="ckhd">Ваша заявка</h3><p class="m ckc">${L.length} ${pl3(L.length, 'позиция', 'позиции', 'позиций')}</p>` + vatBar() + banner + lsB + dBlock + asB + tBlock + `<div class="cki">${items}</div>` + sum +
-    `${rcBlock()}${eo ? `<button class="send" data-a="esave">${ico('check', 20)} Сохранить изменение</button>` : `<button class="send" data-a="send">${ico('send', 22)} Отправить в WhatsApp</button>`}<button class="ghost" data-a="dsave">Сохранить как черновик</button>${eo ? '<button class="lnk clr2" data-a="eoc">Отменить правку</button>' : `<button class="lnk bad clr2" data-a="new">${ico('trash', 18)} Очистить заявку</button>`}`;   // v34: в правке «Очистить» только выходила из правки — путали с удалением
+  const pcB = pcm ? `<div class="sw q ckeo"><b>Цены изменились</b><span>${esc(pcm)}</span><button class="ghost" data-a="pcok">Понятно</button></div>` : '';   // v39.2
+  $('#sb').innerHTML = `<h3 class="ckhd">Ваша заявка</h3><p class="m ckc">${L.length} ${pl3(L.length, 'позиция', 'позиции', 'позиций')}</p>` + vatBar() + banner + pcB + lsB + dBlock + asB + tBlock + `<div class="cki">${items}</div>` + sum +
+    `${rcBlock()}${eo ? `<button class="send" data-a="esave">${ico('check', 20)} Сохранить изменение</button>` : `<button class="send" data-a="send">${ico('send', 22)} Отправить в WhatsApp</button>`}${eo ? '' : '<button class="ghost" data-a="dsave">Сохранить как черновик</button>'}${eo ? '<button class="lnk clr2" data-a="eoc">Отменить правку</button>' : `<button class="lnk bad clr2" data-a="new">${ico('trash', 18)} Очистить заявку</button>`}`;   // v34: в правке «Очистить» только выходила из правки — путали с удалением
   tOpen = false;
 }
 let asOpen = false;
@@ -465,22 +499,22 @@ function histView() { // вкладки «Мои» / «Все заявки»; п
 }
 /* v39. Товары и цены (администратор, Code.gs 39): добавить, изменить цены, снять с продажи, вернуть. Пишет сервер сразу в прайс; без связи правка не ставится в очередь — цену меняем только с подтверждением сервера */
 const canP = () => !!(CFG.API_URL && tok && role == 'admin' && srvV >= 39);
-let pdQ = '', pdF = 'all', pe = null, peBusy = false, prBusy = false;   // pe — открытый товар: { k ('' — новый), from: '' (каталог) | 'prods', y }
+let pdQ = '', pdF = 'all', pdAll = false, pe = null, peBusy = false, prBusy = false;   // pe — открытый товар: { k ('' — новый), from: '' (каталог) | 'prods', y }
 const PRF = { exists: 'такой товар уже есть в прайсе (название, граммовка и единица совпадают)', exists_off: 'такой товар есть среди снятых с продажи. Верните его: «Профиль → Товары и цены → Сняты»', gone: 'товара нет в прайсе: его переименовали или убрали в таблице. Обновите прайс', twice: 'в прайсе две одинаковые строки с этим товаром. Уберите лишнюю в таблице', formula: 'эту цену в таблице считает формула. Измените её в самой таблице',
   noprice: 'сервер не нашёл лист прайса', pricehead: 'сервер не узнал заголовки прайса (нужны категория, название, граммовка, единица, цена без НДС и с НДС)', invalid: 'проверьте поля' }, PRFF = { n: 'название', c: 'категория', g: 'граммовка', u: 'единица', pn: 'цена без НДС', pv: 'цена с НДС', pt: 'ретро-цена (в прайсе нет такой колонки или число неверное)' };
 const prcT = p => 'без НДС ' + (p.pn ? tg(p.pn) : '—') + ' · с НДС ' + (p.pv ? tg(p.pv) : '—') + (p.pt ? ' · ретро ' + tg(p.pt) : '');
 /* Отметки товаров, которых уже нет в прайсе (переименованы, убраны), не показываем и не удаляем: они ни на что не влияют, а вернётся название — отметка снова действует.
    v39.1: один раздел вместо двух — цены, продвижение и снятые. Отметка «Продвигать» хранится на листе «Продвигать» (сервер с 31); добавление, цены и снятие — только при Code.gs 39 */
-function prodList() { const q = norm(pdQ), f = L => L.filter(p => norm(p.n).includes(q)).sort((a, b) => a.n.localeCompare(b.n, 'ru')), pr = new Set(promoL), full = canP(), tab = pdF == 'off' && !full ? 'all' : pdF;
+function prodList() { const q = norm(pdQ), f = L => L.filter(p => hit(p, q)).sort((a, b) => a.n.localeCompare(b.n, 'ru')), pr = new Set(promoL), full = canP(), tab = pdF == 'off' && !full ? 'all' : pdF;
   const row = (n, sub, price, bt) => `<div class="rr prr gdrow"><div class="rn"><b>${esc(n)}</b>${sub ? `<span class="m">${esc(sub)}</span>` : ''}${price ? `<span class="m">${price.split(' · ').map(t => `<span class="nw">${t}</span>`).join(' · ')}</span>` : ''}</div>${bt ? `<div class="rbs">${bt}</div>` : ''}</div>`, info = p => [p.g, p.u, p.c].filter(Boolean).join(' · ');
   const star = (k, m) => `<button class="rb2 ${m ? 'pmy' : 'no'}" data-a="prm" data-id="${esc(k)}" data-v="${m ? 0 : 1}">${ico(m ? 'check' : 'star', 18)}<span>${m ? 'Продвигаем' : 'Продвигать'}</span></button>`;
   const chip = (v, t, n) => `<button class="chip${tab == v ? ' on' : ''}" data-a="pdf" data-v="${v}">${t} <em>${n}</em></button>`, nPm = P.filter(p => p.pm).length;
   const chips = `<div class="chips shfc">${chip('all', 'Все', P.length)}${chip('pm', 'Продвигаем', nPm)}${full ? chip('off', 'Сняты', offL.length) : ''}</div>`, none = t => `<p class="empty">${q ? 'Ничего не найдено' : t}</p>`;
   if (tab == 'off') return chips + (f(offL).map(p => row(p.n, info(p) + (pr.has(pid(p)) || p.pc ? ' · после возврата снова будет продвигаться' : ''), prcT(p), `<button class="rb2 v" data-a="pon" data-id="${esc(pid(p))}">Вернуть</button>`)).join('') || none('Снятых с продажи товаров нет'));
-  const A = f(tab == 'pm' ? P.filter(p => p.pm) : P), L = A.slice(0, 80);
+  const A = f(tab == 'pm' ? P.filter(p => p.pm) : P), L = pdAll ? A : A.slice(0, 80);
   return chips + (tab == 'pm' ? '<p class="m" style="margin:0 2px 10px">Эти товары все торговые видят во вкладке «Продвигать» и с меткой «Продвигаем».</p>' : '')
     + (L.map(p => { const k = pid(p); return row(p.n, info(p) + (p.pc ? ' · «Продвигать» отмечено в прайсе' : ''), prcT(p), (full ? `<button class="rb2 no" data-a="pe" data-v="prods" data-id="${esc(k)}">Изменить</button>` : '') + (p.pc && !pr.has(k) ? '' : star(k, pr.has(k)))) }).join('') || none(tab == 'pm' ? 'Пока ничего не продвигаем. Нажмите «Продвигать» у товара во вкладке «Все».' : 'В прайсе нет товаров'))
-    + (A.length > L.length ? `<p class="m">Показаны первые ${L.length} из ${A.length}: уточните поиск.</p>` : '') }
+    + (A.length > L.length ? `<button class="ghost" data-a="pdall">Показать все: ${A.length}</button>` : '') }
 function prodsView() { openSheet('prods', 'Товары и цены');
   $('#sb').innerHTML = (canP() ? `<button class="ghost" style="margin:0 0 10px" data-a="pnew" data-v="prods">${ico('plus', 20)} Добавить товар</button>` : '') + `<input id="pdq" type="search" placeholder="Найти товар" value="${esc(pdQ)}"><div id="pdl">${prodList()}</div>` }
 function prodBack() { const f = pe && pe.from, y = pe && pe.y; pe = null; if (f != 'prods') { closeSheet(); return drawList() } prodsView(); const sh = document.getElementById('sheet'); if (sh && y) sh.scrollTop = y }
@@ -601,6 +635,10 @@ function shopWarn() { // плашка под полем магазина: ста
 
 /* ============ 7б. СИНХРОНИЗАЦИЯ, ПОДТВЕРЖДЕНИЕ, ЧЕРНОВИКИ, ПРОФИЛЬ ============ */
 const vfail = [];
+// v39.2: не вышло отправить — пробуем сами через 15 с, 30 с, 1, 2 и дальше каждые 5 минут. Раньше очередь ждала нового действия или возврата в приложение
+let retryT = 0, retryN = 0, srvBad = 0;
+function retryLater() { clearTimeout(retryT); retryT = 0; if (!qN() || !tok || winOff) { retryN = 0; return }
+  retryT = setTimeout(() => { retryT = 0; if (!document.hidden) sync() }, [15, 30, 60, 120, 300][Math.min(retryN++, 4)] * 1000); if (retryT && retryT.unref) retryT.unref() }
 let syncWarn = false, syncing = false, again = false, syncErr = false, syncAt = '', lastErr = '', srvV = nz(LS('srv')), errL = (o => o && typeof o == 'object' && typeof o.m == 'string' ? o : null)(LS('lerr'));   // v34: errL — последняя ошибка синхронизации {m, t}; хранится до следующей ошибки, а не до успеха   // srvV — версия Code.gs на сервере
 async function api(url, opt) { // запрос к Apps Script с понятным текстом ошибки. Ответ сервера с полем error возвращается как есть — его разбирает вызывающий
   let r, t; const ac = typeof AbortController == 'function' ? new AbortController() : null, tm = ac ? setTimeout(() => ac.abort(), 70000) : 0;   // без предела ожидания зависший запрос блокировал бы кнопку входа и синхронизацию
@@ -632,15 +670,15 @@ function logout() { // выход возможен только при пуст�
 }
 function syncStatus() { // строка статуса под названием в шапке
   const n = outbox.length + shopq.length + delq.length + visq.length, el = $('#sy'); if (!CFG.API_URL) { el.hidden = true; return }
-  el.textContent = !tok ? 'Требуется вход' + (n ? ' · ждут отправки: ' + n : '') + ' (нажмите)' : srvV && srvV < NEED ? 'Обновите Code.gs до версии ' + NEED + ' (нажмите)' : syncWarn ? 'Сервер не сохранил удаление — обновите Code.gs (нажмите)' : syncing ? 'Синхронизация…' : syncErr ? 'Нет связи с базой' + (n ? ' · ждут: ' + n : '') + ' (нажмите)' : n ? 'Ждут отправки: ' + n : 'Всё сохранено · ' + syncAt;   // v33: как в макете; имя — в «Профиле»
-  const st = !tok || syncErr || syncWarn || (srvV && srvV < NEED) ? 'bad' : syncing || n ? 'wait' : 'ok'; el.hidden = st == 'ok';   // v33: на экране заявки строка видна, только когда есть что сказать (как в макете «Каталог»)
+  el.textContent = !tok ? 'Требуется вход' + (n ? ' · ждут отправки: ' + n : '') + ' (нажмите)' : srvV && srvV < NEED ? 'Обновите Code.gs до версии ' + NEED + ' (нажмите)' : syncWarn ? 'Сервер не сохранил удаление — обновите Code.gs (нажмите)' : syncing ? 'Синхронизация…' : syncErr ? (/busy/.test(lastErr) ? 'Сервер занят' : 'Нет связи с базой') + (n ? ' · ждут: ' + n : '') + ' (нажмите)' : n && srvBad ? 'Сервер не записал: ' + srvBad + ' · ждут: ' + n + ' (нажмите)' : n ? 'Ждут отправки: ' + n : 'Всё сохранено · ' + syncAt;   // v33: как в макете; имя — в «Профиле»
+  const st = !tok || syncErr || syncWarn || (n && srvBad) || (srvV && srvV < NEED) ? 'bad' : syncing || n ? 'wait' : 'ok'; el.hidden = st == 'ok';   // v33: на экране заявки строка видна, только когда есть что сказать (как в макете «Каталог»)
   const e2 = document.getElementById('sy2'); if (e2) { e2.textContent = el.textContent; const p = e2.parentNode; if (p && p.setAttribute) p.setAttribute('data-st', st) }   // v33: та же строка в шапке маршрута
 }
 const ORDFAIL = { invalid: 'данные не прошли проверку на сервере', trader_mismatch: 'она записана под другим профилем', not_owner: 'это заявка другого торгового', no_owner: 'у заявки нет торгового — изменить её может только администратор', too_late: 'прошло больше ' + CFG.EDIT_HOURS + ' ч', stale: 'на сервере уже есть более новая правка', changed: 'заявку уже изменили' };
 const DELFAIL = { not_owner: 'это заявка другого торгового', no_owner: 'у заявки нет торгового — изменить её может только администратор', trader_mismatch: 'операция записана под другим профилем', expired: 'срок возврата (' + CFG.UNDO_HOURS + ' ч) истёк, заявка осталась удалённой', future: 'часы на устройстве спешат', invalid: 'данные не прошли проверку на сервере' };
 function orderRefused(o, r) { // сервер не принял заявку или правку. История приводится к состоянию сервера, а введённое не теряется — уходит в черновики
   LS('hist', (LS('hist') || []).filter(x => x && x.id != o.id));
-  const h = o.h || {}; drafts.unshift({ H: { d: h.d, c: h.c, s: h.s, a: h.a, sid: h.sid || '', dm: 1, r: o.rc && o.rc.n || '' }, cart: cleanCart(o.cart), disc: nz(o.disc), m: o.m, n: Object.keys(cleanCart(o.cart)).length, sum: nz(o.sum), t: Date.now() }); LS('drafts', drafts); draftBadge();
+  const h = o.h || {}; drafts.unshift({ H: { d: h.d, c: h.c, s: h.s, a: h.a, sid: h.sid || '', dm: 1, r: o.rc && o.rc.n || '', as: o.as || '' }, cart: cleanCart(o.cart), disc: nz(o.disc), m: o.m, rt: o.rt ? 1 : 0, ...(o.ed ? { e0: o.id } : {}), n: Object.keys(cleanCart(o.cart)).length, sum: nz(o.sum), t: Date.now() }); LS('drafts', drafts); draftBadge();
   const ch = r.reason == 'changed', who_ = ch ? [r.by, r.at ? ft(+r.at) : ''].filter(Boolean).join(', ') : '';   // v34: пока правили, заявку изменил кто-то другой
   vfail.push((o.ed ? 'Правка заявки' : 'Заявка') + ' «' + (h.s || '') + '» не принята сервером: ' + (ORDFAIL[r.reason] || r.reason || 'причина не указана') + (ch ? (who_ ? ' (' + who_ + ')' : '') + '. Откройте её заново' : r.f == 'dts' ? ': дата поставки раньше дня заявки' : r.f ? ' (' + r.f + ')' : '') + '. ' + (o.ed ? 'Ваша правка' : 'Она') + ' сохранена в черновиках' + (o.ed ? (ch ? '; в истории — версия с сервера.' : '; в истории осталась прежняя версия.') : '.'));
 }
@@ -656,10 +694,10 @@ document.addEventListener('pointerdown', () => { ptrAt = Date.now() }, true);
 ['pointerup', 'pointercancel'].forEach(n => document.addEventListener(n, () => { ptrAt = 0; if (ptrQ.size) setTimeout(() => { if (held()) return; const q = [...ptrQ.values()]; ptrQ.clear(); q.forEach(f => f()) }, 80) }, true));   // 80 мс: нажатие (click) успевает дойти до кнопки раньше перерисовки
 const BATCH_N = 25, BATCH_W = 16;   // v37: не больше 25 операций и «веса» 16 (точка маршрута 1, визит 3, заявка 4) в одной пачке — запрос должен уложиться в 70 секунд ожидания
 async function sync() { // отправляет накопленные заявки и правки магазинов, затем подтягивает торговых, магазины и историю
-  if (!CFG.API_URL) return;
+  if (!CFG.API_URL || !winOk()) return;
   if (!tok) { authNeed = true; again = false; syncStatus(); return }   // без входа ничего не отправляем: очереди ждут того же профиля
   if (syncing) { again = true; return }                 // уже идёт — повторим после
-  if (!navigator.onLine) { syncErr = true; syncStatus(); return }
+  if (!navigator.onLine) { syncErr = true; syncStatus(); return retryLater() }
   syncing = true; syncStatus(); mk('ab-sync0'); const n0 = qN();
   // Правило для всех очередей: операция убирается из очереди только после ответа сервера. Сетевая ошибка или отказ в авторизации прерывают цикл, очередь остаётся как была
   try {
@@ -672,25 +710,33 @@ async function sync() { // отправляет накопленные заяв�
       if (r.applied === false) vfail.push('Правка магазина «' + (x.n || x.old || '') + '» не принята сервером: ' + (FAILR[r.reason] || r.reason || '—') + '.') };
     const okVisit = (v, r) => { visq = visq.filter(y => y !== v); LS('visq', visq);
       if (r.applied === false && !(v.act && r.reason == 'not_found')) vfail.push(visitFail(v, r.reason)) };
-    const okOrder = (o, r) => { outbox = outbox.filter(x => x.id != o.id); LS('outbox', outbox); stC = null;   // v32: итоги пересчитать при следующем показе
+    const okOrder = (o, r) => { stC = null;   // v32: итоги пересчитать при следующем показе
+      if (r.applied === false && r.reason == 'changed' && Array.isArray(o.pv) && o.pv.includes(nz(r.at))) { o.bed = nz(r.at); LS('outbox', outbox); again = true; return }   // v39.2: на сервере наша же предыдущая правка (ответ на неё потерялся) — это не чужое изменение, отправляем ещё раз
+      const nx = outbox.find(x => x.id == o.id && x !== o); outbox = outbox.filter(x => x !== o);   // v39.2: убираем только то, что отправили. nx — заявку успели изменить, пока шёл ответ: эта правка ещё не ушла (раньше она терялась)
+      if (r.applied !== false) { if (nx) nx.bed = nz(o.ed); if (eo == o.id) { eob = nz(o.ed); LS('eob', eob) } }   // следующая правка начата уже с этой версии
+      LS('outbox', outbox); if (nx) return;
       if (r.applied === false) orderRefused(o, r);
-      else { const up = l => l.forEach((x, i) => { if (x.id == o.id) { const n = { ...x, ...o, h: { ...o.h, sid: o.h.sid || (x.h && x.h.sid) || '' }, trader: r.tr || x.trader, by: o.as && r.tr ? me : x.by, rg: x.rg, del: x.del, dby: x.dby }; delete n.bed; delete n.as; l[i] = n } }); up(shist); Object.values(dayC).forEach(c => up(c.hist)); LS('shist', shist);   // v36: r.tr — владелец после «от имени»
+      else { const up = l => l.forEach((x, i) => { if (x.id == o.id) { const n = { ...x, ...o, h: { ...o.h, sid: o.h.sid || (x.h && x.h.sid) || '' }, trader: r.tr || x.trader, by: o.as && r.tr ? me : x.by, rg: x.rg, del: x.del, dby: x.dby }; delete n.bed; delete n.as; delete n.pv; l[i] = n } }); up(shist); Object.values(dayC).forEach(c => up(c.hist)); LS('shist', shist);   // v36: r.tr — владелец после «от имени»
         if (o.as && r.tr) { const h = LS('hist') || []; h.forEach(x => { if (x && x.id == o.id) { x.trader = r.tr; x.by = me; delete x.as } }); LS('hist', h) } } };   // v34: сервер принял — его копия уже такая; иначе до следующей выгрузки история показала бы прежнюю версию
     const okDel = (o, r) => { delq = delq.filter(x => x !== o); LS('delq', delq); stC = null;
       if (r.applied === false) delRefused(o, r);
-      else { delok.push({ id: o.id, del: o.del, t: Date.now() }); LS('delok', delok) } };   // запоминаем, пока выгрузка не подтвердит
-    const work = [];
-    for (const x of [...shopq]) { if (new23(x) && srvV < NEED) continue; work.push({ q: { shop: x }, w: x.op == 'rday' ? 1 : 2, er: 'правку магазина', ok: r => okShop(x, r) }) }   // w — «вес» для размера пачки: серия rday на сервере дешёвая, заявка — дорогая
-    if (srvV >= NEED) for (const v of [...visq]) work.push({ q: v.cancel ? { visitCancel: v } : v.act ? { visitOp: v } : { visit: v }, w: 3, er: 'визит', pre: () => { v.tried = 1 }, ok: r => okVisit(v, r) });   // tried — с этого момента запрос мог дойти до сервера, даже если ответ потерялся
-    for (const o of [...outbox]) work.push({ q: { order: o }, w: 4, er: 'заявку', ok: r => okOrder(o, r) });
-    for (const o of [...delq]) work.push({ q: { orderOp: o }, w: 3, er: 'удаление заявки', ok: r => okDel(o, r) });
-    if (srvV >= 37 && work.length >= 2) {
-      for (let i = 0; i < work.length;) { let k = i, wt = 0; while (k < work.length && k - i < BATCH_N && (k == i || wt + work[k].w <= BATCH_W)) wt += work[k++].w;
-        const ch = work.slice(i, k); i = k; ch.forEach(w => w.pre && w.pre()); LS('visq', visq);
-        const d = await call({ batch: ch.map(w => w.q) });
-        if (!Array.isArray(d.batch) || d.batch.length != ch.length) throw new Error('скрипт вернул неполный ответ на пачку записей');
-        for (let j = 0; j < ch.length; j++) { const r = d.batch[j]; if (!r || r.error) throw new Error('скрипт вернул ошибку: ' + (r && r.error || '?')); if (!r.ok) throw new Error('скрипт не принял ' + ch[j].er); ch[j].ok(r) } }   // ошибка записи: принятое убрано из очереди, остальное остаётся и уйдёт в следующий раз
-    } else for (const w of work) { if (w.pre) { w.pre(); LS('visq', visq) } const r = await call(w.q); if (!r.ok) throw new Error('скрипт не принял ' + w.er); w.ok(r) }
+      else { delok = delok.filter(x => x.id != o.id); delok.push({ id: o.id, del: o.del, t: Date.now() }); LS('delok', delok) } };   // запоминаем, пока выгрузка не подтвердит
+    const v0 = srvV, work = [], bad = new Map();   // v39.2: bad — записи, на которых сервер упал: { ключ: текст ошибки }. Их и то, что от них зависит (тот же магазин, визит, заявка), в этот проход не трогаем, остальные уходят
+    for (const x of [...shopq]) { if (new23(x) && srvV < NEED) continue; work.push({ q: { shop: x }, k: 's' + (x.id || x.old || x.n), nm: 'правка магазина «' + (x.n || x.old || '') + '»', w: x.op == 'rday' ? 1 : 2, er: 'правку магазина', ok: r => okShop(x, r) }) }   // w — «вес» для размера пачки: серия rday на сервере дешёвая, заявка — дорогая
+    if (srvV >= NEED) for (const v of [...visq]) work.push({ q: v.cancel ? { visitCancel: v } : v.act ? { visitOp: v } : { visit: v }, k: 'v' + v.id, nm: 'визит «' + (v.shop || '') + '»', w: 3, er: 'визит', pre: () => { v.tried = 1 }, ok: r => okVisit(v, r) });   // tried — с этого момента запрос мог дойти до сервера, даже если ответ потерялся
+    for (const o of [...outbox]) work.push({ q: { order: o }, k: 'o' + o.id, nm: 'заявка «' + (o.h && o.h.s || '') + '»', w: 4, er: 'заявку', ok: r => okOrder(o, r) });
+    for (const o of [...delq]) work.push({ q: { orderOp: o }, k: 'o' + o.id, nm: 'удаление заявки', w: 3, er: 'удаление заявки', ok: r => okDel(o, r) });
+    const bt = srvV >= 37 && work.length >= 2, SE = /^(server:|request$)/;   // SE — сервер упал на этой записи (а не занят, недоступен или требует входа)
+    for (let L = work; L.length;) { let k = 0, wt = 0; L = L.filter(w => !bad.has(w.k)); if (!L.length) break;
+      if (bt) while (k < L.length && k < BATCH_N && (!k || wt + L[k].w <= BATCH_W)) wt += L[k++].w; else k = 1;
+      const ch = L.slice(0, k); L = L.slice(k); if (ch.some(w => w.pre)) { ch.forEach(w => w.pre && w.pre()); LS('visq', visq) }
+      let R; if (bt) { const d = await call({ batch: ch.map(w => w.q) }); R = d.batch; if (!Array.isArray(R) || R.length != ch.length) throw new Error('скрипт вернул неполный ответ на пачку записей') }
+      else try { R = [await call(ch[0].q)] } catch (e) { const m = /^скрипт вернул ошибку: (server:.*)$/.exec(e && e.message || ''); if (!m) throw e; R = [{ error: m[1] }] }
+      const back = [], b0 = bad.size; ch.forEach((w, j) => { const r = R[j]; if (bad.has(w.k)) return;   // запись зависит от сбойной — останется в очереди
+        if (r && r.error == 'skipped') return back.push(w);                               // сервер до неё не дошёл из-за сбоя раньше в пачке
+        if (!r || r.error) { if (r && SE.test(r.error)) return bad.set(w.k, w.nm + ' — ' + r.error); throw new Error('скрипт вернул ошибку: ' + (r && r.error || '?')) }
+        if (!r.ok) throw new Error('скрипт не принял ' + w.er); w.ok(r) }); if (back.length && bad.size == b0) throw new Error('скрипт вернул неполный ответ на пачку записей'); L = back.concat(L) }   // принятое убрано из очереди сразу, остальное уйдёт в следующий раз
+    srvBad = bad.size; if (srvBad) { errL = { m: ('сервер не записал: ' + [...bad.values()].join('; ')).slice(0, 300), t: Date.now(), q: qN() }; LS('lerr', errL) }
     if (n0 && !qN() && !vfail.length && !toastFn) toast('Сохранено на сервере');   // v36.6: очередь отправлена и сервер ответил по каждой операции — говорим сразу, не ждём обновления данных (init) ниже; не перебиваем кнопку «Отменить»
     if (!again) {   // v37: пока шла отправка, в очередь добавили ещё — обновление данных (init) сделаем в конце, когда очередь опустеет (серия нажатий не прерывается лишними обновлениями)
     const d = await call({ q: 'init', undo: CFG.UNDO_HOURS }), sh = safeL(d.hist); let bf = false;   // bf — база магазинов обновлена с сервера в этом проходе
@@ -700,7 +746,7 @@ async function sync() { // отправляет накопленные заяв�
     if (Array.isArray(d.hot)) { hotL = d.hot.filter(x => x && typeof x.k == 'string'); LS('hot', hotL) } if (Array.isArray(d.promo)) { promoL = d.promo.map(String); LS('promo', promoL) }   // v31: «Ходовые» и «Продвигать» — с сервера
     if (Array.isArray(d.reasons)) { RSN = d.reasons.map(String).slice(0, 12); LS('rsn', RSN) } if (Array.isArray(d.hot) || Array.isArray(d.promo)) { applyFlags(); drawChips(); if (!view) drawList() }
     if (!shopq.length && !visq.length && Array.isArray(d.shops)) { const m = new Map(base.map(b => [b.id, b])); base = d.shops.map(x => { const o = m.get(x.id); return o ? Object.assign(o, x) : x }); bf = true }   // объекты магазинов сохраняем (на них ссылаются открытая карточка и кнопки «Отменить»)   // пока есть неотправленные правки, локальную базу не затираем
-    if (srvV >= NEED && (shopq.some(new23) || visq.length)) again = true;   // версия сервера стала известна — досылаем отметки
+    if (v0 < NEED && srvV >= NEED && (shopq.some(new23) || visq.length)) again = true;   // версия сервера стала известна — досылаем отметки
     if (srvV >= 31 && bf && migrate31()) again = true;
     if (Array.isArray(d.rd)) { RDS = d.rd.filter(r => r && typeof r.d == 'string' && typeof r.sid == 'string' && typeof r.tr == 'string').map(r => ({ d: r.d, tr: r.tr, sid: r.sid, on: !!r.on, at: nz(r.at), by: String(r.by || '') })); LS('rds', RDS) }   // v35: маршрут на день
     if (srvV >= 35 && migRd()) again = true;
@@ -717,12 +763,13 @@ async function sync() { // отправляет накопленные заяв�
   afterTouch('sync', () => { if (view == 'hist') histView(); if ((view == 'shops' || view == 'rplan') && !rvK) drawShops() });   // маршрут перерисовывается, когда пришли магазины (кроме момента, когда открыта отметка визита). v37.1: не во время касания — иначе нажатие теряется
   afterTouch('syncc', () => { if (view == 'shopc' && cSh) { drawFeed(cSh); loadLog(cSh); drawMarks(cSh) } })   // открытая карточка магазина подтягивает ленту с сервера (v30: раньше эта строка была внутри комментария и не выполнялась)
   if (again) { again = false; if (tok) return sync() }
+  retryLater(); if (!syncErr && CFG.SHEET_CSV && Date.now() - prAt > PR_OLD && Date.now() - prTry > 6e4) load(true);   // v39.2: очередь не пуста — повторим; прайс старше 15 минут — обновим
 }
 
 function commitOrder(o) { // заявка или правка подтверждена: в историю устройства и в очередь на сервер
   H.as = ''; asOpen = false;   // v36: «от имени» — только для этой заявки
   if (o.h && o.h.sid) delete prevC[o.h.sid];   // v31: «Брал раньше» для этой точки устарело
-  const h = (LS('hist') || []).filter(x => x.id != o.id); h.unshift(o); LS('hist', h.slice(0, 50)); outbox = outbox.filter(x => x.id != o.id); outbox.push(o); LS('outbox', outbox);
+  const h = (LS('hist') || []).filter(x => x.id != o.id); h.unshift(o); LS('hist', h.slice(0, 50)); const po = outbox.find(x => x.id == o.id); outbox = outbox.filter(x => x.id != o.id); outbox.push(po ? { ...o, pv: [...(Array.isArray(po.pv) ? po.pv : []), nz(po.ed)].slice(-20) } : o); LS('outbox', outbox);   // v39.2: pv — версии этой заявки, которые уже могли дойти до сервера с этого телефона
   const sh = upShop(o.h.s, o.h.c, o.h.a, o.h.sid); if (sh && !o.ed) { sh.lo = Math.max(sh.lo || 0, o.ts); planAfter(sh, '', o.ts); if (srvAuto() && !o.as && isMine(o) && !(isToday(sh.lv) && sh.lb == VO[0] && norm(sh.lw || '') == norm(me)) && o.ts >= (isToday(sh.lv) ? sh.lv : 0)) { sh.lv = o.ts; sh.lb = VO[0]; sh.lw = me } LS('base', base) }   // v37: сервер запишет визит «Взяли заказ» вместе с заявкой — у точки он виден сразу   // заявка сегодня закрывает точку и её план на сегодня   // новый магазин сразу попадает в список; «посл. заказ» обновляется
   cart = {}; disc = 0; eo = ''; clrShop(); H.dm = 0; save(); fill(); shops(); closeSheet(); drawList(); bar(); sync();
 }
@@ -748,13 +795,14 @@ const draftBadge = () => $('#drbi').innerHTML = ico('user', 24) + (drafts.length
 const stash = () => { drafts.unshift({ H: { ...H }, cart: JSON.parse(JSON.stringify(cart)), disc, m: S.mode, rt: rtOn() ? 1 : 0, n: lines().length, sum: final(), t: Date.now() }); LS('drafts', drafts); draftBadge() };   // v36.3: начатая заявка — в черновики, а не в никуда
 const stashAsk = what => ask(eo ? 'Сейчас открыта правка заявки — она закроется без сохранения. Открыть ' + what + '?' : 'Начатая заявка' + (H.s ? ' для «' + H.s + '»' : '') + ' (' + lines().length + ' ' + pl3(lines().length, 'позиция', 'позиции', 'позиций') + ') уйдёт в черновики. Открыть ' + what + '?', 'Открыть');
 function draftSave() { // черновик хранит всё состояние заявки; корзина очищается для следующего магазина
+  if (eo) return;   // v39.2: у правки черновика нет — из него получалась вторая заявка
   if (!lines().length) return say('Заявка пуста');
   drafts.unshift({ H: { ...H }, cart: JSON.parse(JSON.stringify(cart)), disc, m: S.mode, rt: rtOn() ? 1 : 0, n: lines().length, sum: final(), t: Date.now() }); LS('drafts', drafts);
-  cart = {}; disc = 0; eo = ''; clrShop(); save(); fill(); closeSheet(); drawList(); bar(); draftBadge();
+  cart = {}; disc = 0; clrShop(); endOrd(); save(); fill(); closeSheet(); drawList(); bar(); draftBadge(); toast('Сохранено в черновики');
 }
 function draftView() {
   openSheet('dr', 'Черновики');
-  $('#sb').innerHTML = drafts.length ? `<p class="m ckc">Черновик хранится только на этом телефоне. «Открыть» — заявка вернётся в корзину.</p><div class="hcl">${drafts.map((x, i) => `<div class="hc"><div class="hch"><span class="hct"><b>${esc(x.H.s || 'Без названия')}</b><span class="m">${nz(x.n)} ${pl3(nz(x.n), 'позиция', 'позиции', 'позиций')} · сохранён ${new Date(nz(x.t)).toLocaleString('ru', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></span><b class="amt">${tg(x.sum)}</b></div><div class="hcb"><button class="hrep" data-a="dopen" data-v="${i}">Открыть</button><button class="x" data-a="ddel" data-v="${i}" aria-label="Удалить черновик">${ico('trash', 18)}</button></div></div>`).join('')}</div>`
+  $('#sb').innerHTML = drafts.length ? `<p class="m ckc">Черновик хранится только на этом телефоне. «Открыть» — заявка вернётся в корзину.</p><div class="hcl">${drafts.map((x, i) => `<div class="hc"><div class="hch"><span class="hct"><b>${esc(x.H.s || 'Без названия')}</b><span class="m">${nz(x.n)} ${pl3(nz(x.n), 'позиция', 'позиции', 'позиций')} · сохранён ${new Date(nz(x.t)).toLocaleString('ru', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}${x.e0 ? ' · непринятая правка' : ''}</span></span><b class="amt">${tg(x.sum)}</b></div><div class="hcb"><button class="hrep" data-a="dopen" data-v="${i}">Открыть</button><button class="x" data-a="ddel" data-v="${i}" aria-label="Удалить черновик">${ico('trash', 18)}</button></div></div>`).join('')}</div>`
     : `<div class="empt">${ico('folder', 40)}<b>Черновиков нет</b><p class="m">В оформлении заявки — «Сохранить как черновик».</p></div>`;
 }
 function authView(mode) { // вход по профилю и паролю или первое задание пароля по приглашению. Списка профилей здесь нет: имя вводится вручную
@@ -773,6 +821,9 @@ function authView(mode) { // вход по профилю и паролю или
   <button class="lnk aum" data-a="amode" data-v="${inv ? 'login' : 'invite'}">${inv ? 'У меня уже есть пароль' : 'У меня есть приглашение'}</button></div>
   ${inv ? '' : '<p class="m auhint">Нет пароля? Попросите у администратора приглашение.</p>'}`;
 }
+document.addEventListener('keydown', e => { // v39.2: «Готово» / Enter на клавиатуре: следующее пустое поле, а когда все заполнены — вход
+  if (e.key != 'Enter' || view != 'auth' || !e.target || !/^au(n|i|p|p2)$/.test(e.target.id)) return; e.preventDefault();
+  const f = ['aun', 'aui', 'aup', 'aup2'].map(i => document.getElementById(i)).find(x => x && !x.readOnly && !String(x.value || '').trim()); if (f) f.focus(); else doAuth() });
 async function doAuth() {
   const err = t => { const e = $('#aue'); e.textContent = t; e.hidden = !t; e.className = 'aue' + (/^Проверяю/.test(t) ? ' wait' : /Слишком много/.test(t) ? ' lock' : '') };   // текст ошибки — через textContent; v33: «проверяю» — не ошибка, блокировка — рамкой
   if (auBusy) return err('Проверяю… Ответ сервера может идти до минуты.');       // повторное нажатие не должно выглядеть как «кнопка не работает»
@@ -897,7 +948,11 @@ function unpick() { // v36.5: снять выбор магазина — зая�
   toast('Магазин «' + nm + '» снят', () => unsnap(z)) }
 // v34: магазин и экран до «Заявка» из маршрута или карточки — для «Отменить» рядом со «Сменить»
 async function orderAt(x) { // v34: «Заявка» из маршрута / карточки магазина. Товары в корзине для другого магазина — только с вопросом
-  if (!x) return; const n = lines().length, same = !!H.s && (x.id && H.sid ? x.id == H.sid : norm(x.n) == norm(H.s));
+  if (!x) return;
+  if (eo) { const z = histById(eo);   // v39.2: открыта правка. Раньше её товары «переносили» на другой магазин — и старая заявка уходила к нему
+    if (!await ask('Открыта правка заявки «' + (z ? z.h.s : H.s) + '»' + (z ? ' от ' + ft(z.ts) : '') + '.\nНачать новую заявку для «' + x.n + '»? Правка закроется без сохранения, прежняя заявка останется как была.', 'Новая заявка', 'Вернуться к правке')) return cartView();
+    cart = {}; disc = 0; clrShop(); endOrd(); save(); bar() }
+  const n = lines().length, same = !!H.s && (x.id && H.sid ? x.id == H.sid : norm(x.n) == norm(H.s));
   if (!same && n && H.s && !await ask('В заявке ' + n + ' ' + pl3(n, 'позиция', 'позиции', 'позиций') + ' для «' + H.s + '».\nПеренести их на «' + x.n + '»?', 'Перенести', 'Остаться в «' + H.s + '»')) return;
   const u = same ? null : { H: { s: H.s || '', a: H.a || '', sid: H.sid || '', c: H.c || '', r: H.r || '' }, hfC, v: view, k: view == 'shopc' && cSh ? skey(cSh) : '' };
   selShop(x); setUndo(u); drawHf(); closeSheet(); drawList() }
@@ -1074,17 +1129,18 @@ function quickVisit(x, val, nt, rep) { // отметка визита прямо
   const ts = Date.now(), vid = 'v' + ts.toString(36) + Math.random().toString(36).slice(2, 6), prev = { lv: x.lv, lb: x.lb, lw: x.lw, pl: x.pl }, k = skey(x), lv0 = LV[k]; if (x.pl && x.pl <= ts) x.pl = 0;
   const rb = rep && rep.id && CFG.API_URL ? visOp(x, 'cancel', { id: rep.id, ts: rep.ts, val: rep.val, nt: rep.nt || '' }, {}) : null;   // заменяемый визит снимается тем же запуском отправки
   if (CFG.API_URL) { visq.push({ id: vid, shop: x.n, sid: x.id || '', c: x.c, a: x.a, trader: me, ts, val, note: nt }); LS('visq', visq) }
-  if (ts >= (x.lv || 0)) { x.lv = ts; x.lb = val; x.lw = me } const pc = planAfter(x, val, ts); LV[k] = { id: vid, ts, val, nt: nt || '', prev: rep && lv0 && lv0.prev ? lv0.prev : prev }; lvSave(); if (cardLive(x)) recalcLocal(x); LS('base', base); if (CFG.API_URL) sync(); setTimeout(() => geoOffer(x), 0);
+  if (ts >= (x.lv || 0)) { x.lv = ts; x.lb = val; x.lw = me } const pc = planAfter(x, val, ts); LV[k] = { id: vid, ts, val, nt: nt || '', prev: rep && lv0 && lv0.prev ? lv0.prev : prev, was: rep ? lv0 && lv0.was : lv0 };   // v39.2: was — моя прежняя отметка за сегодня («Никого не было» → «Заказа нет»): отменили итог — снова действует она
+  lvSave(); if (cardLive(x)) recalcLocal(x); LS('base', base); if (CFG.API_URL) sync(); setTimeout(() => geoOffer(x), 0);
   toast((rep ? 'Результат заменён: ' : DEFER.includes(val) ? 'Отложено: ' : 'Визит отмечен: ') + val, () => { if (CFG.API_URL) visOp(x, 'cancel', { id: vid, ts, val, nt }, {}); if (rb) rb(); if (cardLive(x)) recalcLocal(x); else Object.assign(x, prev); if (lv0) LV[k] = lv0; else delete LV[k]; lvSave(); if (pc) saveMeta(x); LS('base', base); redrawVis(x) });
 }
 function visitCancelCur(x, cur) { // повторное нажатие на выбранный результат — визит отменяется («Отменить» в подсказке возвращает)
   const k = skey(x), lv0 = LV[k], pv = lv0 && lv0.prev, old = { lv: x.lv, lb: x.lb, lw: x.lw, pl: x.pl }, back = CFG.API_URL ? visOp(x, 'cancel', { id: cur.id, ts: cur.ts, val: cur.val, nt: cur.nt || '' }, {}) : null;
-  if (cardLive(x)) recalcLocal(x); else if (pv) Object.assign(x, pv); else { x.lv = 0; x.lb = ''; x.lw = '' } delete LV[k]; lvSave(); LS('base', base);
+  if (cardLive(x)) recalcLocal(x); else if (pv) Object.assign(x, pv); else { x.lv = 0; x.lb = ''; x.lw = '' } if (lv0 && lv0.was) LV[k] = lv0.was; else delete LV[k]; lvSave(); LS('base', base);
   toast('Визит отменён: ' + cur.val, () => { if (back) back(); if (cardLive(x)) recalcLocal(x); else Object.assign(x, old); if (lv0) LV[k] = lv0; lvSave(); LS('base', base); redrawVis(x) }); redrawVis(x) }
 async function visitSwitch(x, val, nt) { // результат визита из маршрута с учётом сегодняшнего визита этой точки. true — визит записан
   const cur = myToday(x);
   if (cur && cur.val == val) {
-    if (cur.auto) { await say('Этот визит создан заявкой. Чтобы убрать его, удалите заявку в разделе «Заявки».'); return false }
+    if (cur.auto) { await say('Этот визит создан заявкой. Чтобы убрать его, удалите заявку в «Истории».'); return false }
     if (!cur.id) { await say('Этот визит отмечен не на этом телефоне. Отменить его можно в карточке точки, в ленте событий.'); return false }
     visitCancelCur(x, cur); return false }
   if (val == VO[0] && srvAuto()) { await orderAt(x); return false }   // «Взяли заказ» — это заявка: визит сервер запишет сам, когда заявка будет оформлена
@@ -1234,6 +1290,11 @@ function pkAdd(xs) { xs = xs.filter(b => b && !pkIn(b)); if (!xs.length) return;
   const tr = pk.tr, d = pk.d, put = on => { if (!pk || pk.tr != tr || pk.d != d) { const ps = pk; pk = { tr, d }; xs.forEach(b => pkPut(b, on)); pk = ps } else xs.forEach(b => pkPut(b, on)) };
   put(true); const where = (norm(tr) == norm(me) ? '' : tr + ', ') + fdl(d);
   cSaved(xs.length == 1 ? 'Добавлена: «' + xs[0].n + '» · ' + where : 'Добавлено ' + xs.length + ' ' + pl3(xs.length, 'точка', 'точки', 'точек') + ' · ' + where, () => { put(false); if (view == 'pick') drawShops(); else if (view == 'rall') rgView(); else if (view == 'shops') drawShops() }) }
+// v39.2: телефоны из поля «Телефон»: два номера — две кнопки, добавочный и подписи не приклеиваются. d — для набора, t — как записан
+function tels(s) { const L = []; (String(s || '').match(/\+?\d[\d\s()\-–.]{3,}\d/g) || []).forEach(m => { const d = m.replace(/\D/g, ''), many = d.length > 12 && d.length % 11 == 0;
+    (many ? d.match(/.{11}/g) : [d]).forEach(x => { if (x.length < 5) return; L.push({ d: x.length == 11 && /^[78]/.test(x) ? '+7' + x.slice(1) : x.length == 10 && x[0] == '7' ? '+7' + x : (/^\+/.test(m) && !many ? '+' : '') + x, t: many ? x : m.trim() }) }) });
+  if (!L.length) { const d = String(s || '').replace(/[^\d+]/g, ''); if (d) L.push({ d, t: String(s).trim() }) } return L }
+const waNum = s => { const d = String(s || '').replace(/\D/g, ''); return d.length == 11 && d[0] == '8' ? '7' + d.slice(1) : d.length == 10 && d[0] == '7' ? '7' + d : d };   // v39.2: WhatsApp понимает только код страны: 8 777… → 7 777…
 const shopById = v => String(v).startsWith('n:') ? base.find(b => b.n == v.slice(2)) : byId(v);
 let cVO = false, cOpen = new Set((Array.isArray(LS('copen')) ? LS('copen') : []).map(String));   // cVO — открыта отметка визита; cOpen — какие разделы карточки раскрыты (запоминается)
 const feedSub = x => { const ev = feed(x); return ev === null ? (cLog === false ? 'не загрузилась' : 'загружается…') : ev.length ? 'последнее: ' + ft(ev[0].ts) : 'событий пока нет' };
@@ -1260,7 +1321,7 @@ function shopCard(v) {
   ${x.fq ? `<div class="shq"><small>ОТКРЫТЫЙ ВОПРОС</small><b>${esc(x.fq)}</b></div>` : ''}${x.nb ? `<div class="shnb"><small>ЗАМЕТКИ</small><div>${esc(x.nb)}</div></div>` : ''}
   <div class="cta"><button class="send alt${cVO ? ' on' : ''}" data-a="cvis">${ico(cVO ? 'x' : 'check', 22)} ${cVO ? 'Закрыть' : 'Визит'}</button><button class="send" data-a="sord" data-v="${esc(x.id || '')}">${ico('bag', 22)} Заявка</button></div>
   ${visit}
-  ${x.tl || gq(x) ? `<div class="cta2">${x.tl ? `<a class="ghost" href="tel:${esc(x.tl.replace(/[^\d+]/g, ''))}">${ico('phone', 18)} Позвонить</a>` : ''}${gq(x) ? `<a class="ghost" href="${esc(geoUrl(x))}" target="_blank" rel="noopener" data-a="navgo" data-v="${esc(skey(x))}">${ico('nav', 18)} Как проехать</a>` : ''}</div>` : ''}
+  ${x.tl || gq(x) ? `<div class="cta2">${tels(x.tl).map((n, i, T) => `<a class="ghost" href="tel:${esc(n.d)}">${ico('phone', 18)} ${T.length > 1 ? esc(n.t) : 'Позвонить'}</a>`).join('')}${gq(x) ? `<a class="ghost" href="${esc(geoUrl(x))}" target="_blank" rel="noopener" data-a="navgo" data-v="${esc(skey(x))}">${ico('nav', 18)} Как проехать</a>` : ''}</div>` : ''}
   <div class="scs">
   ${rtSec(x, sec)}
   ${sec('days', 'Дни маршрута', wk.length ? wk.join(', ') : 'не заданы', `<div class="m">${canDays(x) ? 'В эти дни магазин сам попадает в маршрут на сегодня' + (x.ow ? '' : ' (у всех торговых, пока точка свободна)') : 'Точка закреплена за «' + esc(x.ow) + '»: дни меняет он или администратор'}</div><div class="wk" style="margin:8px 0 0">${WD.map((d, i) => `<button data-a="rwd" data-v="${i}" class="${inWeek(x, i) ? 'on' : ''}"${canDays(x) ? '' : ' disabled'}>${d}</button>`).join('')}</div>`, 'cal')}
@@ -1446,6 +1507,7 @@ function selRemove() { const xs = [...selSet].map(shopById).filter(Boolean); if 
 document.addEventListener('click', async e => {   // async: вопросы (ask) ждут ответа в своём окне
   const b = e.target.closest('[data-a]'); if (!b) return;
   const a = b.dataset.a, id = b.dataset.id, p = id && find(id), v = b.dataset.v;
+  if (a == 'winre') { leaving = true; return location.reload() } if (!winOk()) return;   // v39.2: приложение открыли в другом окне — здесь ничего не делаем
   if (selSup && (a == 'rgo' || a == 'rsel' || a == 'pkrow')) { const w = selSup > Date.now(); selSup = 0; if (w) return }   // v37: отпускание после долгого нажатия — не нажатие
   if (a == 'rsel') { if (selSet.has(v)) selSet.delete(v); else selSet.add(v); if (!selSet.size) selMode = false; return drawShops() }
   if (a == 'navgo') { if (UI.nav == 'maps') return; const x = shopById(v); if (!x || !gq(x)) return; e.preventDefault(); return navOpen(x) }   // v37.6: 2ГИС; «Карты телефона» — обычная ссылка
@@ -1475,6 +1537,8 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
   if (a == 'cat') { cat = v; drawChips(); drawList() }
   else if (a == 'fav') { fav = isFav(p) ? fav.filter(k => k != id) : [...fav, id]; LS('fav', fav); drawChips(); if (cat == FAV) drawList(); else b.classList.toggle('on', isFav(p)) }
   else if (a == 'm') setQ(p, nxQ(p, -1)); else if (a == 'p') setQ(p, nxQ(p, 1));
+  else if (a == 'pdall') { pdAll = true; $('#pdl').innerHTML = prodList() }   // v39.2: раньше после 80-го товара — только поиск
+  else if (a == 'pcok') { pcm = ''; LS('pcm', pcm); cartView() }
   else if (a == 'lrm') { const z = snap(); lost().forEach(k => delete cart[k]); save(); bar(); cartView(); toast('Изменено: убраны товары, которых нет в прайсе', () => unsnap(z)) }   // v38.4
   else if (a == 'rm') { const prev = cart[id]; delete cart[id]; save(); bar(); cartView(); drawList(); toast('Изменено: «' + (p ? p.n : 'товар') + '» убран', () => { cart[id] = prev; save(); bar(); drawList(); if (view == 'cart') cartView() }) }
   else if (a == 'splr') { prodP = load(); splash() }   // загрузочный экран: «Повторить» при первом запуске без интернета
@@ -1485,10 +1549,11 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
   else if (a == 'lbx') $('#lb').classList.remove('on');
   else if (a == 'reset') { delete cart[id].p; save(); bar(); cartView() }
   else if (a == 'disc') { disc = +v; save(); bar(); cartView() }
-  else if (a == 'new') { const z = snap(); cart = {}; disc = 0; eo = ''; H.t = 0; save(); closeSheet(); drawList(); toast('Изменено: заявка очищена', () => unsnap(z)) }
+  else if (a == 'new') { const z = snap(); cart = {}; disc = 0; endOrd(); save(); fill(); closeSheet(); drawList(); toast('Изменено: заявка очищена', () => unsnap(z)) }
   else if (a == 'send' || a == 'esave') {                  // правка заявки сохраняется сразу, в WhatsApp не отправляется
     if (CFG.API_URL && (!me || !tok)) { authView('login'); return say('Сначала войдите в свой профиль: заявка записывается от вашего имени.') }
     if (a == 'esave' && !eo) return;
+    if (a == 'send' && dayRoll()) return say('Наступил новый день: поставка теперь ' + fdw(H.d) + '.\nПроверьте дату и отправьте ещё раз.');   // v39.2
     if (!H.s || !lines().length) return say('Укажите магазин и добавьте товары');
     if (!H.d) { H.dm = 0; fixDate(); fill() }
     { const ot = H.t > 0 && H.t <= Date.now() ? H.t : eo ? nz((histById(eo) || {}).ts) || Date.now() : Date.now(), od = locIso(ot);   // v34: поставка — не раньше дня заявки; в прошлом — только с подтверждением
@@ -1506,24 +1571,25 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
     if (eo && (!old || old.del || !canEdit(old))) { eo = ''; save(); say('Срок правки истёк (' + CFG.EDIT_HOURS + ' ч) или заявка удалена — это будет новая заявка. Нажмите «Отправить» ещё раз.'); return cartView() }
     const dup = !eo && allHist().find(x => !x.del && isMine(x) && norm(x.h.s || '') == norm(H.s) && x.sum == final() && Date.now() - (x.ts || 0) < 10 * 6e4);   // защита от двойной отправки
     if (dup && !await ask('Похожая заявка («' + H.s + '», ' + tg(final()) + ') уже создана ' + Math.max(1, Math.round((Date.now() - dup.ts) / 6e4)) + ' мин назад.\nОтправить ещё раз?', 'Отправить ещё раз')) return;
-    const rc = rcPick(), num2 = String(rc.p || S.op || '').replace(/\D/g, ''); if (!num2 && !eo) return say('Не указан номер получателя: заполните лист «Получатели» или номер в настройках');
+    const rc = rcPick(), num2 = waNum(rc.p || S.op); if (!num2 && !eo) return say('Не указан номер получателя: заполните лист «Получатели» или номер в настройках');
     const tx = text();
     const o = { id: eo || Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: H.t > 0 && H.t <= Date.now() ? H.t : eo ? old.ts : Date.now(), trader: eo ? old.trader || me : me, h: { d: H.d, c: H.c, s: H.s, a: H.a, sid: H.sid || '' }, cart: Object.fromEntries(lines().map(p => [pid(p), { ...cart[pid(p)] }])), disc, sum: final(), m: S.mode, ...(rtOn() ? { rt: 1 } : {}), rc: eo && old.rc && old.rc.p ? old.rc : { n: rc.n, p: num2 }, text: tx, items: lines().map(p => ({ n: p.n, g: p.g, u: p.u, q: qty(p), p: price(p), o: p.pr, ...(noRt(p) ? { nr: 1 } : {}) })) };   // v38: rt — заявка с ретро-ценами; nr — у позиции ретро-цены нет, взята обычная
     if (eo) { o.ed = Date.now(); if (old.rg) o.rg = old.rg; if (eob != null) o.bed = eob } else o.rg = Date.now();
     { const as = asSel(old); if (as && norm(as) != norm(eo ? old.trader || '' : me)) o.as = as }   // v36: администратор — «от имени» торгового (сервер проверяет права и имя)   // rg — когда заявка записана: от него считается срок правки (сервер это поле не принимает и считает сам)
     if (eo) { commitOrder(o); return toast('Изменение сохранено') }
     LS('pending', o); waOpen(num2, o.text); }
-  else if (a == 'eoc') { const z = snap(); eo = ''; H.as = ''; asOpen = false; cart = {}; disc = 0; clrShop(); save(); fill(); closeSheet(); drawList(); toast('Правка отменена, заявка осталась как была', () => unsnap(z)) }
+  else if (a == 'eoc' || (a == 'clr' && eo)) { const z = snap(); cart = {}; disc = 0; clrShop(); endOrd(); save(); fill(); closeSheet(); drawList(); bar(); toast('Правка отменена, заявка осталась как была', () => unsnap(z)) }
   else if (a == 'hedit') { const x = histById(v); if (!x || !canEdit(x)) return say('Изменить можно свою заявку в течение ' + CFG.EDIT_HOURS + ' ч после создания. Более старые и чужие заявки правит администратор.');
     if (lines().length) { if (!await stashAsk('правку')) return; if (!eo) stash() }
     adoptMode(x.m, x.rt);
-    cart = JSON.parse(JSON.stringify(x.cart || {})); disc = x.disc || 0; H = { ...x.h, dm: 1, r: x.rc && x.rc.n || '', t: nz(x.ts), as: trOf(x) || '' }; setUndo(null); eo = x.id; eit = { id: x.id, m: x.m, rt: x.rt ? 1 : 0, items: Array.isArray(x.items) ? x.items : [] }; LS('eit', eit); msw = ''; { const pe = outbox.find(y => y.id == x.id); eob = pe ? (typeof pe.bed == 'number' ? pe.bed : null) : nz(x.ed) } save(); fill(); closeSheet(); drawList(); cartView() }   // v34: eob — версия, с которой начата правка (у неотправленной правки — её исходная); сервер откажет, если заявку тем временем изменили
-  else if (a == 'clr') { const z = snap(); cart = {}; disc = 0; eo = ''; save(); bar(); drawList(); toast('Изменено: корзина очищена', () => unsnap(z)) }
+    cart = JSON.parse(JSON.stringify(x.cart || {})); disc = x.disc || 0; H = { ...x.h, dm: 1, r: x.rc && x.rc.n || '', t: nz(x.ts), as: trOf(x) || '' }; setUndo(null); eo = x.id; eit = { id: x.id, m: x.m, rt: x.rt ? 1 : 0, items: Array.isArray(x.items) ? x.items : [] }; LS('eit', eit); msw = ''; { const pe = outbox.find(y => y.id == x.id); eob = pe ? (typeof pe.bed == 'number' ? pe.bed : null) : nz(x.ed) } save(); fill(); closeSheet(); drawList(); cartView();
+    if (x.m == S.mode && eit.rt == (rtOn() ? 1 : 0)) priceMoved({ sum: Math.round(eit.items.reduce((q, i) => q + nz(i.p) * nz(i.q), 0)), m: Object.fromEntries(eit.items.map(i => [pid({ n: i.n, g: i.g || '', u: i.u || '' }), nz(i.p)])) }, 'С момента заявки прайс изменился') }   // v34: eob — версия, с которой начата правка (у неотправленной правки — её исходная); сервер откажет, если заявку тем временем изменили
+  else if (a == 'clr') { const z = snap(); cart = {}; disc = 0; endOrd(); save(); fill(); bar(); drawList(); toast('Изменено: корзина очищена', () => unsnap(z)) }
   else if (a == 'hd') histDetail(v);
   else if (a == 'htab') { histTab = v; LS('htab', v); histView() }
   else if (a == 'hdel') { const x = histById(v); if (x && canDel(x) && await ask('Удалить заявку «' + (x.h.s || '—') + '» на ' + tg(x.sum) + (isMine(x) ? '' : ' (торговый ' + x.trader + ')') + '?\nЕё можно будет вернуть в течение ' + CFG.UNDO_HOURS + ' ч.', 'Удалить', '', true)) { delOrder(v, Date.now()); histView(); visitAfterDel(x) } }
   else if (a == 'hres') { delOrder(v, 0); histView() }
-  else if (a == 'hcopy') { try { navigator.clipboard.writeText(histById(v).text || '').then(() => say('Текст скопирован')) } catch (e) { say('Не удалось скопировать') } }
+  else if (a == 'hcopy') { const x = histById(v); if (x) say(await copyT(x.text || '') ? 'Текст скопирован' : 'Не удалось скопировать: телефон не дал доступ к буферу обмена.') }
   else if (a == 'hopen') { histDay = 0; histView() }
   else if (a == 'dprev') { histDay = pShift(hP, histDay || Date.now(), -1); histView() }
   else if (a == 'dnext') { histDay = Math.min(pShift(hP, histDay || Date.now(), 1), pRange(hP, Date.now())[0]); histView() }
@@ -1568,7 +1634,7 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
     toast(act == 'take' ? 'Точка закреплена за вами' : act == 'release' ? 'Точка свободна' : 'Точка передана: ' + nm); void prev }
   else if (a == 'geo') geoSave(cSh)
   else if (a == 'geodel') geoDel(cSh)
-  else if (a == 'prods') { if (role != 'admin') return; pdF = 'all'; pdQ = ''; prodsView() }
+  else if (a == 'prods') { if (role != 'admin') return; pdF = 'all'; pdQ = ''; pdAll = false; prodsView() }
   else if (a == 'pdf') { pdF = v; $('#pdl').innerHTML = prodList() }
   else if (a == 'pnew') { if (canP()) prodEd('', v) }
   else if (a == 'pe') { if (canP()) prodEd(id, v) }
@@ -1643,11 +1709,13 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
   else if (a == 'hfok') { hfC = true; $('#sl').hidden = true; drawHf() }
   else if (a == 'padd') { const n = $('#s').value.trim().replace(/\s+/g, ' '); if (!n) return; H.a = ($('#a').value || '').trim(); const r = await dupAsk(n, H.c, H.a); if (!r) return; $('#sl').hidden = true; if (r !== 'new') return selShop(r);   // v35: «Продукты» уже есть — спрашиваем
     H.s = n; $('#s').value = n; addShop(n); save(); shopWarn() }
-  else if (a == 'pyes') { const o = LS('pending'); localStorage.removeItem('pending'); if (!o) return; const gx = o.h && o.h.sid ? shopById(o.h.sid) : null, near = !o.ed && !o.as && isMine(o) && Date.now() - nz(o.ts) < 3 * 36e5; commitOrder(o); goHome(); if (gx && near) setTimeout(() => geoOffer(gx), 300) }   // заявка ушла — обратно к маршруту, к следующей точке. v37.7: после возврата из WhatsApp — один раз спросить место точки, если его нет (раньше вопрос задавала только отметка визита; «Взяли заказ» с 37.0 идёт через заявку)
-  else if (a == 'pno') { localStorage.removeItem('pending'); closeSheet() }
+  else if (a == 'pyes') { const o = LS('pending'); LSrm('pending'); if (!o) return; const gx = o.h && o.h.sid ? shopById(o.h.sid) : null, near = !o.ed && !o.as && isMine(o) && Date.now() - nz(o.ts) < 3 * 36e5; commitOrder(o); goHome(); if (gx && near) setTimeout(() => geoOffer(gx), 300) }   // заявка ушла — обратно к маршруту, к следующей точке. v37.7: после возврата из WhatsApp — один раз спросить место точки, если его нет (раньше вопрос задавала только отметка визита; «Взяли заказ» с 37.0 идёт через заявку)
+  else if (a == 'pno') { LSrm('pending'); closeSheet() }
   else if (a == 'drafts') draftView(); else if (a == 'dsave') draftSave();
   else if (a == 'dopen') { const st = lines().length; if (st && !await stashAsk('черновик')) return;
     { const k0 = Object.keys(cleanCart(drafts[v] && drafts[v].cart)), have = new Set(P.map(pid)); if (P.length && k0.length && !k0.some(k => have.has(k))) return say('Ни одного товара из черновика нет в прайсе.\nЧерновик оставлен как есть.') }   // v38.4
+    { const z = drafts[v] && drafts[v].e0 && histById(drafts[v].e0);   // v39.2: правка, которую сервер не принял: отправленная заново станет второй заявкой
+      if (z && !z.del && !await ask('Это правка заявки «' + (z.h.s || '—') + '» от ' + ft(z.ts) + ', сервер её не принял.\nЕсли отправить черновик, в таблице будет две заявки. Чтобы исправить прежнюю, откройте её в «Истории».', 'Открыть как новую')) return }
     const x = drafts.splice(v, 1)[0]; LS('drafts', drafts); if (st && !eo) stash(); adoptMode(x.m, x.rt)
     cart = cleanCart(x.cart); disc = Math.min(100, Math.max(0, nz(x.disc))); eo = ''; msw = ''; H = { ...x.H }; setUndo(null); save(); fill(); closeSheet(); drawList(); bar(); draftBadge(); lostSay() }
   else if (a == 'ddel') { drafts.splice(v, 1); LS('drafts', drafts); draftBadge(); draftView() }
@@ -1672,8 +1740,8 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
     admDo({ op: 'ownersApply', owner: own, expect: nz(w.count), confirm: 'НАЗНАЧИТЬ' }).then(r => { if (!r) return; admOw = null; say('Готово. Назначено заявок: ' + nz(r.updated) + '.' + (r.backup ? '\nКопия прежнего состояния: лист «' + r.backup + '».' : '')); if (view == 'adm') admView(false); sync() }) }
   else if (a == 'rep') { const x = histById(v); if (!x) return; const n = lines().length;   // v34: «Заказать снова» — не затирает корзину и правку молча
     if (n && !await ask((eo ? 'Сейчас открыта правка заявки — она закроется без сохранения.\n' : '') + 'В заявке ' + n + ' ' + pl3(n, 'позиция', 'позиции', 'позиций') + (H.s ? ' для «' + H.s + '»' : '') + '.\nЗаменить их товарами из заявки «' + (x.h.s || '—') + '»?', 'Заменить')) return;
-    const z = snap(); adoptMode(x.m, x.rt); cart = JSON.parse(JSON.stringify(x.cart || {})); disc = x.disc; eo = ''; msw = ''; H = { ...x.h, dm: 0, r: '', t: 0 }; setUndo(null); save(); fill(); closeSheet(); drawList(); bar();
-    toast('Товары из заявки «' + (x.h.s || '—') + '» — в корзине', () => unsnap(z)); lostSay() }
+    const z = snap(); adoptMode(x.m, x.rt); cart = JSON.parse(JSON.stringify(x.cart || {})); disc = nz(x.disc); eo = ''; msw = ''; H = { ...x.h, dm: 0, r: '', t: 0 }; setUndo(null); save(); fill(); closeSheet(); drawList(); bar();
+    toast('Товары из заявки «' + (x.h.s || '—') + '» — в корзине' + (disc > 0 ? ' · скидка ' + disc + '% тоже' : ''), () => unsnap(z)); lostSay() }
   else if (a == 'uith') { if (TH.some(t => t[0] == v)) setUI('th', v) }
   else if (a == 'uifs') { const n = +v; if ([0, 1, 2].includes(n)) setUI('fs', n) }
   else if (a == 'svat') { if (!cSh) return; const x = cSh, k = skey(x), m = v == 'vat' || v == 'net' ? v : '';
@@ -1682,7 +1750,7 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
   else if (a == 'uinv') { if (NV.some(t => t[0] == v)) setUI('nav', v) }
   else if (a == 'uicv') { if (CV.some(t => t[0] == v)) setUI('cv', v) }
   else if (a == 'cv') setUI('cv', UI.cv == 'list' ? 'grid' : 'list')
-  else if (a == 'rl') { load(); closeSheet() }
+  else if (a == 'rl') { closeSheet(); drawList(); toast('Обновляю прайс…'); load().then(er => toast(er ? 'Прайс не обновился: ' + (navigator.onLine ? er : 'нет интернета') : 'Прайс обновлён: ' + P.length + ' ' + pl3(P.length, 'товар', 'товара', 'товаров'))) }
   else if (a == 'bak') exportBackup(); else if (a == 'imp') $('#impf').click()
 });
 document.addEventListener('change', e => { const t = e.target;
@@ -1708,10 +1776,11 @@ document.addEventListener('change', e => { const t = e.target;
 document.addEventListener('toggle', e => { const d = e.target; if (!d || !d.matches || !d.matches('details.cs') || !d.dataset || !d.dataset.s) return;   // v30: раскрытые разделы карточки запоминаются (раньше сворачивались при любом нажатии внутри)
   const k = d.dataset.s == 'rt' ? 'rt0' : d.dataset.s, on = d.dataset.s == 'rt' ? !d.open : d.open; if (on) cOpen.add(k); else cOpen.delete(k); LS('copen', [...cOpen]) }, true);   // v37.4: «В маршрут» раскрыт, пока сам не свернёшь (запоминается как «rt0»)
 document.addEventListener('input', e => { if (e.target.id == 'shq') { shQ = e.target.value; if (view == 'rplan') drawWeekAdd(); else drawShops() } else if (e.target.id == 'pdq') { pdQ = e.target.value; $('#pdl').innerHTML = prodList() } });
-$('#q').oninput = e => { Q = e.target.value.toLowerCase(); drawList() };
+$('#q').oninput = e => { Q = e.target.value; drawList() };
 ['d', 's', 'a'].forEach(k => $('#' + k).addEventListener('change', e => { if (k == 'd') { pickD(e.target.value); $('#d').value = H.d; drawD(); drawHf(); return save() } H[k] = e.target.value;
   if (k == 's') { // название магазина приводим к записи из общей базы (сначала тот же город), подставляем город, адрес и ID
-    const v = H.s.trim().replace(/\s+/g, ' '), any = base.filter(x => norm(x.n) == norm(v)), b = findBase(v, H.c, H.a) || (any.length == 1 ? any[0] : null);   // v35: одноимённые — без угадывания; выбрать из списка H.s = b ? b.n : v; $('#s').value = H.s; H.sid = b ? b.id || '' : ''; if (P.length) { drawChips(); drawList() }
+    const v = H.s.trim().replace(/\s+/g, ' '), any = base.filter(x => norm(x.n) == norm(v)), cur = byId(H.sid), b = cur && norm(cur.n) == norm(v) ? cur : findBase(v, H.c, H.a) || (any.length == 1 ? any[0] : null);   // v35: одноимённые — без угадывания: выбрать из списка (выбранный из списка магазин не меняем)
+    H.s = b ? b.n : v; $('#s').value = H.s; H.sid = b ? b.id || '' : ''; if (P.length) { drawChips(); drawList() }   // v39.2: с v35 эта строка по ошибке стояла внутри комментария — вписанный руками магазин не привязывался к карточке
     if (b) { H.a = b.a || H.a; if (b.c) { H.c = b.c; H.r = ''; cities() } $('#a').value = H.a || '' } shopWarn() }
   save() }));
 $('#c').onchange = async e => { H.r = ''; if (e.target.value == '+') { const n = (await askText('Название нового города', 'Например: Кокшетау')).slice(0, 60); if (n) { S.cities.push(n); LS('set', S); H.c = n } cities() } else H.c = e.target.value; save() };
@@ -1793,9 +1862,12 @@ async function xpGo() { if (!XP || XP.busy) return; XP.busy = 1; XP.err = ''; XP
 // 38.2. Итог текстом (в мессенджер): заявка — три строки «номер) магазин / дата / сумма», в конце одна строка «Итого». Список L — тот же, что в файле, поэтому «Итого» равно сумме в Excel
 function xpText(L) { const tot = L.reduce((s, o) => s + nz(o.sum), 0);
   return L.map((o, i) => (i + 1) + ') ' + ((o.h && o.h.s) || 'без названия') + '\n' + xDs(o.ts || 0) + '\n' + tg(o.sum)).join('\n\n') + '\n\nИтого: ' + L.length + ' ' + plZ(L.length) + ', ' + tg(tot) }
+async function copyT(t) { // v39.2: true — текст в буфере. Телефон не дал доступ — пробуем старым способом через поле ввода; раньше отказ проходил молча
+  try { await navigator.clipboard.writeText(t); return true } catch (_) {}
+  try { const f = document.createElement('textarea'); f.value = t; f.style.cssText = 'position:fixed;left:0;top:0;opacity:0'; document.body.appendChild(f); f.select(); const ok = document.execCommand('copy'); f.remove(); return !!ok } catch (_) { return false } }
 async function xpCopy() { const d = XP && XP.done; if (!d) return;
-  try { await navigator.clipboard.writeText(d.text); XP.show = 0; toast('Текст скопирован') }
-  catch (e) { XP.show = 1; if (view == 'hx') hxView(); toast('Не удалось скопировать: выделите текст ниже') } }   // нет буфера или браузер не разрешил — показываем текст в поле
+  if (await copyT(d.text)) { XP.show = 0; toast('Текст скопирован') }
+  else { XP.show = 1; if (view == 'hx') hxView(); toast('Не удалось скопировать: выделите текст ниже') } }   // нет буфера или браузер не разрешил — показываем текст в поле
 function xpDl() { const d = XP && XP.done; if (!d) return; const a = document.createElement('a'); a.href = URL.createObjectURL(d.blob); a.download = d.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove() }, 4e4); toast('Файл сохранён в «Загрузки»') }
 async function xpShare() { const d = XP && XP.done; if (!d) return;
   try { await navigator.share({ files: [new File([d.blob], d.name, { type: d.blob.type })], title: d.name }) } catch (e) { if (e && e.name == 'AbortError') return; xpDl() } }   // телефон не дал поделиться — просто скачиваем
@@ -1919,10 +1991,10 @@ document.addEventListener('change', e => { if (e.target.id == 'dp' && e.target.v
 $('#sl').addEventListener('pointerdown', e => e.preventDefault());   // не терять фокус поля при тапе по списку
 document.addEventListener('click', e => { if (!e.target.closest('.cb')) $('#sl').hidden = true });
 document.addEventListener('click', e => { const t = e.target; if (t.matches && t.matches('input[type=date]') && t.showPicker) { try { t.showPicker() } catch (_) {} } });   // на ноутбуке календарь открывается по клику на поле, а не только по значку
-document.addEventListener('visibilitychange', () => { if (document.hidden) waBlur = true; else { checkPending(); sync() } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) waBlur = true; else if (winOk()) { checkPending(); dayRoll(); verNow(); sync() } });
 window.addEventListener('blur', () => { waBlur = true });   // v32: WhatsApp в плавающем окне забрал фокус — страница при этом видна
 window.addEventListener('focus', () => { if (!waT) checkPending() });   // вернулись из плавающего окна — вопрос «Отправлено?»
-window.addEventListener('storage', e => { if (e.key != 'tok' && e.key != 'me') return;   // в другой вкладке вошли, вышли или сменили профиль. Память у вкладок общая, поэтому эта вкладка перечитывает состояние целиком
+window.addEventListener('storage', e => { if (e.key == 'win') { winOk(); return } if (winOff || (e.key != 'tok' && e.key != 'me')) return;   // в другой вкладке вошли, вышли или сменили профиль. Память у вкладок общая, поэтому эта вкладка перечитывает состояние целиком
   const t = LS('tok'), m = String(LS('me') || ''); if ((typeof t == 'string' ? t : '') === tok && m === me) return; leaving = true; location.reload() });
 window.addEventListener('online', () => sync()); window.addEventListener('offline', () => { syncErr = true; syncStatus(); if (view == 'shopc' && cSh) drawFeed(cSh) });
 $('#sy').addEventListener('click', () => CFG.API_URL && !tok ? authView() : sync());
@@ -1944,7 +2016,15 @@ async function splash() {
 }
 drawSeg(); drawCv(); fill(); shops(); draftBadge(); syncStatus(); let prodP = load(); splash(); checkPending();
 if (CFG.API_URL && !tok) { authNeed = true; syncStatus(); if (!LS('pending')) authView('login') } else { sync(); if (!LS('pending') && !Object.keys(cart).length && !eo) goHome() }   // старт — с маршрута; если в корзине есть товары — с заявки (корзину смотрим по сохранённым позициям: прайс к этому моменту ещё грузится)   // без входа к базе не обращаемся; каталог и корзина работают и так
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+/* v39.2. Обновление версии. Service worker отдаёт файлы сайта из своего кэша одним набором и не ждёт сеть при запуске; новую версию он целиком скачивает в фоне и присылает её номер.
+   Приложение перезапускается само, только если ничего не начато и открыт обычный раздел: сразу после запуска или при возврате. Иначе новая версия откроется при следующем запуске */
+let newVer = '', verAt = 0;
+const verIdle = () => ['', 'shops', 'hist', 'more'].includes(view) && !lines().length && !eo && !LS('pending') && !dlgDone && !selMode && !syncing && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
+function verNow() { if (!('serviceWorker' in navigator)) return; if (newVer && newVer != VER) { if (verIdle()) { leaving = true; location.reload() } return }
+  if (Date.now() - verAt > 18e5 && navigator.serviceWorker.getRegistration) { verAt = Date.now(); navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {}) } }   // приложение не закрывали — раз в полчаса при возврате спрашиваем, нет ли новой версии
+if ('serviceWorker' in navigator) { if (navigator.serviceWorker.addEventListener) navigator.serviceWorker.addEventListener('message', e => { const v = e.data && e.data.ver; if (!v || String(v) == VER) return; newVer = String(v);
+    const go = n => { if (n > 20) return; if (verIdle()) verNow(); else { const t = setTimeout(() => go(n + 1), 1000); if (t && t.unref) t.unref() } }; if (Date.now() - SPL0 < 15000 || document.hidden) go(0) });   // только что запустили (или приложение свёрнуто): ждём до 20 с, пока закончится синхронизация
+  verAt = Date.now(); navigator.serviceWorker.register('sw.js').catch(() => {}) }
 function diagLoad(then) { // v36.5: ВРЕМЕННАЯ диагностика грузится отдельным файлом и только если включена в «Настройках»; пока выключена — на работу приложения не влияет
   if (window.DIAG) return then && then(); const s = document.createElement('script'); s.src = 'diag.js?v=' + VER; s.onload = () => then && then(); s.onerror = () => toast('Диагностика не загрузилась (нужен интернет)'); document.head.appendChild(s) }
 if (LS('diag')) diagLoad();

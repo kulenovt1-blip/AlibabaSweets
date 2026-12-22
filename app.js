@@ -19,7 +19,7 @@ const DEMO = [['Финики','Финики FINDI caramel','150г','1704','1976'
 
 /* ============ 2. ХЕЛПЕРЫ И СОСТОЯНИЕ ============ */
 /* Версия сборки: должна совпадать с <meta name="ver"> в index.html. Если файлы на хостинге разных версий — покажем красную плашку. */
-const VER = '39.0';
+const VER = '39.1';
 const NEED = 36;   // нужная версия Code.gs на сервере
 { const m = document.querySelector('meta[name=ver]');
   if (!m || m.content != VER) document.body.insertAdjacentHTML('afterbegin', '<div style="background:#C82B27;color:#fff;padding:12px;font-weight:800">Файлы сайта разных версий. Загрузите ВСЕ файлы из архива заново (index.html, styles.css, app.js, sw.js) и обновите страницу дважды.</div>') }
@@ -325,7 +325,7 @@ function unsnap(z) { cart = JSON.parse(z.cart); disc = z.disc; eo = z.eo; eob = 
 
 /* ============ 6. ШТОРКА: корзина, история, настройки ============ */
 /* Разделы (нижняя панель): Маршрут / Заявка / История / Профиль (v33: бывшее «Ещё»). Страница раздела открывается поверх каталога; кнопка «Назад» ведёт на уровень выше */
-const TAB = { shops: 'route', rplan: 'route', rall: 'route', shopc: 'route', shop: 'route', shopn: 'route', hist: 'hist', hd: 'hist', hx: 'hist', more: 'more', set: 'more', adm: 'more', dr: 'more', cart: 'main', promo: 'more', prods: 'more', prod: 'more' };
+const TAB = { shops: 'route', rplan: 'route', rall: 'route', shopc: 'route', shop: 'route', shopn: 'route', hist: 'hist', hd: 'hist', hx: 'hist', more: 'more', set: 'more', adm: 'more', dr: 'more', cart: 'main', prods: 'more', prod: 'more' };
 const OPEN = new Set();   // v37.8: раскрытые блоки-<details> в списках («Отказались…», «Стоит заехать», «Недавно удалённые») — перерисовка (конец синхронизации, возврат из карточки) не должна их сворачивать
 const dOpen = k => OPEN.has(k) ? ' open' : '';
 document.addEventListener('toggle', e => { const d = e.target, k = d && d.dataset && d.dataset.o; if (!k) return; if (d.open) OPEN.add(k); else OPEN.delete(k) }, true);   // toggle не всплывает — ловим на перехвате
@@ -333,7 +333,7 @@ let RET = null;   // v37.7: откуда открыли карточку маг�
 function cardBack() { const r = RET; RET = null; const y = r ? r.y : 0, fix = () => { const sh = document.getElementById('sheet'); if (sh && y) sh.scrollTop = y };
   if (r && r.v == 'rall') return rgView(false, y); if (r && r.v == 'rplan') { planView(); return fix() } shopsView(); fix() }
 const BACK = { shopc: () => cardBack(), shop: () => shopCard(skey(eSh)), shopn: () => shopsView(), rplan: () => { rtAdd = false; shopsView() }, rall: () => shopsView(), pick: () => pkBack(), hd: () => histView(), hx: () => histView(),
-  set: () => moreView(), promo: () => moreView(), prods: () => moreView(), prod: () => prodBack(), dr: () => moreView(), adm: () => moreView(), cart: () => { closeSheet(); drawList() } };
+  set: () => moreView(), prods: () => moreView(), prod: () => prodBack(), dr: () => moreView(), adm: () => moreView(), cart: () => { closeSheet(); drawList() } };
 function navSync() { const t = view ? TAB[view] || '' : 'main';
   document.querySelectorAll('.bn button').forEach(b => b.classList.toggle('on', b.dataset.t == t));
   document.body.classList.toggle('lock', (view == 'auth' && needLogin()) || view == 'pend') }   // вход и вопрос «Отправлено?» — без панели разделов
@@ -349,7 +349,7 @@ function moreView() { openSheet('more', 'Профиль'); const shp = document.
   const nq = qN(), card = !CFG.API_URL ? '' : tok && me ? `<div class="pfc"><span class="pfh"><span class="pfa">${esc(me.slice(0, 1).toUpperCase())}</span><span class="pft"><b>${esc(me)}</b><span>${role == 'admin' ? 'Администратор' : 'Торговый'}</span></span><button class="pfx" data-a="out">Выйти</button></span>${d ? `<span class="pfd">Сегодня: <b>${d.done} из ${d.all}</b> ${pl3(d.all, 'точки', 'точек', 'точек')} · <b>${d.n}</b> ${plZ(d.n)} · <em>${tg(d.sum)}</em></span>` : ''}${nq ? `<span class="pfd pfq">Ждут отправки: <b>${nq}</b>. Выйти можно после отправки: эти данные записаны от имени «${esc(me)}».</span>` : ''}</div>`   // v36: «Выйти» — в карточке; отдельного экрана «Профиль» больше нет
     : `<div class="pfc"><span class="pfh"><span class="pfa">${ico('user', 22)}</span><span class="pft"><b>Вход не выполнен</b><span>${qN() ? 'ждут отправки: ' + qN() : 'войдите, чтобы отправлять заявки'}</span></span></span><button class="send acc" data-a="auth">Войти</button></div>`;
   $('#sb').innerHTML = card + `<div class="mtg">${tile('drafts', 'folder', 'Черновики', drafts.length ? 'сохранено: ' + drafts.length : 'пока пусто', 'acc')}${tile('set', 'sliders', 'Настройки', 'города, прайс, данные')}</div>`
-    + (adm2 ? `<div class="pfs"><span>АДМИНИСТРАТОР</span></div><div class="mtg">${tile('adm', 'user', 'Доступ и профили', 'приглашения, роли, проверка', 'adm')}${srvV >= 31 ? tile('promo', 'star', 'Продвигать товары', promoL.length ? 'отмечено: ' + promoL.length : 'ничего не отмечено', 'adm') : ''}${canP() ? tile('prods', 'bag', 'Товары и цены', offL.length ? 'снято с продажи: ' + offL.length : 'добавить, изменить, снять', 'adm') : ''}</div>` : '')
+    + (adm2 ? `<div class="pfs"><span>АДМИНИСТРАТОР</span></div><div class="mtg">${tile('adm', 'user', 'Доступ и профили', 'приглашения, роли, проверка', 'adm')}${srvV >= 31 ? tile('prods', 'bag', 'Товары и цены', [promoL.length ? 'продвигаем: ' + promoL.length : '', canP() && offL.length ? 'снято: ' + offL.length : ''].filter(Boolean).join(' · ') || (canP() ? 'цены, продвижение, снятые' : 'продвижение товаров'), 'adm') : ''}</div>` : '')
     + (standalone ? '' : `<button class="pfi" data-a="inst">${ico('plus', 20)}<span class="mtt"><b>Установить на главный экран</b><span class="m">значок приложения на телефоне</span></span></button>`)
     + `<div class="pff"><span class="pfl"><img src="logo.jpg" alt="Логотип Али-Баба"></span><span class="m">Али-Баба · версия ${VER}</span></div>`;
 }
@@ -463,25 +463,26 @@ function histView() { // вкладки «Мои» / «Все заявки»; п
   $('#sb').innerHTML = tabs + trSel + seg + plate + sts + `<div class="hcl">${list}</div>` + `<button class="ghost hxb" data-a="hxp">${ico('down', 18)} Выгрузить заявки</button>`   // 37.11; 38.2: кнопка называлась «Выгрузить в Excel» — теперь из тех же данных можно получить и текст
   + (trash.length ? `<details class="htr" data-o="htr"${dOpen('htr')}><summary>${ico('trash', 20)}<span><b>Недавно удалённые: ${trash.length}</b> · вернуть можно ещё ${left(tLeft)}</span></summary>` + trash.map(x => `<div class="hc hcd"><div class="hch"><span class="hct"><b>${esc(x.h.s || '—')}</b><span class="m">${ft(x.ts)} · ${tg(x.sum)}${isMine(x) ? '' : ' · ' + esc(x.trader)}</span><span class="m">Можно вернуть ещё ${left(x)}</span>${delq.some(o => o.id == x.id) ? '<span class="m">' + pendChip() + ' (удаление)</span>' : ''}</span><button class="ocb" data-a="hres" data-v="${esc(x.id)}">Вернуть</button></div></div>`).join('') + '</details>' : '');
 }
-/* v31. «Продвигать товары» (только администратор): отметка хранится на листе «Продвигать» и сразу видна торговым после синхронизации */
-let prQ = '', prBusy = false;
-function promoList() {
-  const pr = new Set(promoL), q = norm(prQ), keys = new Set(P.map(pid)), L = P.filter(p => norm(p.n).includes(q)).sort((a, b) => (pr.has(pid(b)) - pr.has(pid(a))) || a.n.localeCompare(b.n, 'ru')).slice(0, 80), lost = promoL.filter(k => !keys.has(k));
-  const row = (k, name, sub, on) => `<div class="rr prr"><div class="rn"><b>${esc(name)}</b>${sub ? `<span class="m">${sub}</span>` : ''}</div><div class="rbs"><button class="rb2 ${on ? 'no' : 'v'}" data-a="prm" data-id="${esc(k)}" data-v="${on ? 0 : 1}">${on ? ico('x', 18) + '<span>Убрать</span>' : ico('star', 18) + '<span>Продвигать</span>'}</button></div></div>`;
-  return (L.map(p => row(pid(p), p.n, esc([p.g, p.u].filter(Boolean).join(' · ')) + (p.pc ? ' · отмечен в прайсе' : ''), pr.has(pid(p)))).join('') || '<p class="empty">Ничего не найдено</p>')
-    + (lost.length ? '<h3 class="sub">Нет в прайсе (переименован или убран)</h3>' + lost.map(k => row(k, k.split('|')[0], esc(k.split('|').slice(1).join(' · ')), true)).join('') : '') }
 /* v39. Товары и цены (администратор, Code.gs 39): добавить, изменить цены, снять с продажи, вернуть. Пишет сервер сразу в прайс; без связи правка не ставится в очередь — цену меняем только с подтверждением сервера */
 const canP = () => !!(CFG.API_URL && tok && role == 'admin' && srvV >= 39);
-let pdQ = '', pe = null, peBusy = false;   // pe — открытый товар: { k ('' — новый), from: '' (каталог) | 'prods', y }
-const PRF = { exists: 'такой товар уже есть в прайсе (название, граммовка и единица совпадают)', exists_off: 'такой товар есть среди снятых с продажи. Верните его в «Профиль → Товары и цены»', gone: 'товара нет в прайсе: его переименовали или убрали в таблице. Обновите прайс', twice: 'в прайсе две одинаковые строки с этим товаром. Уберите лишнюю в таблице', formula: 'эту цену в таблице считает формула. Измените её в самой таблице',
+let pdQ = '', pdF = 'all', pe = null, peBusy = false, prBusy = false;   // pe — открытый товар: { k ('' — новый), from: '' (каталог) | 'prods', y }
+const PRF = { exists: 'такой товар уже есть в прайсе (название, граммовка и единица совпадают)', exists_off: 'такой товар есть среди снятых с продажи. Верните его: «Профиль → Товары и цены → Сняты»', gone: 'товара нет в прайсе: его переименовали или убрали в таблице. Обновите прайс', twice: 'в прайсе две одинаковые строки с этим товаром. Уберите лишнюю в таблице', formula: 'эту цену в таблице считает формула. Измените её в самой таблице',
   noprice: 'сервер не нашёл лист прайса', pricehead: 'сервер не узнал заголовки прайса (нужны категория, название, граммовка, единица, цена без НДС и с НДС)', invalid: 'проверьте поля' }, PRFF = { n: 'название', c: 'категория', g: 'граммовка', u: 'единица', pn: 'цена без НДС', pv: 'цена с НДС', pt: 'ретро-цена (в прайсе нет такой колонки или число неверное)' };
 const prcT = p => 'без НДС ' + (p.pn ? tg(p.pn) : '—') + ' · с НДС ' + (p.pv ? tg(p.pv) : '—') + (p.pt ? ' · ретро ' + tg(p.pt) : '');
-function prodList() { const q = norm(pdQ), f = L => L.filter(p => norm(p.n).includes(q)).sort((a, b) => a.n.localeCompare(b.n, 'ru')), A = f(P), L = A.slice(0, 80), O = f(offL);
-  const row = (p, bt) => `<div class="rr prr"><div class="rn"><b>${esc(p.n)}</b><span class="m">${esc([p.g, p.u, p.c].filter(Boolean).join(' · '))}</span><span class="m">${prcT(p)}</span></div><div class="rbs">${bt}</div></div>`;
-  return (L.map(p => row(p, `<button class="rb2 no" data-a="pe" data-v="prods" data-id="${esc(pid(p))}">Изменить</button>`)).join('') || '<p class="empty">Ничего не найдено</p>') + (A.length > L.length ? `<p class="m">Показаны первые ${L.length} из ${A.length}: уточните поиск.</p>` : '')
-    + (O.length ? '<h3 class="sub">Сняты с продажи</h3>' + O.map(p => row(p, `<button class="rb2 v" data-a="pon" data-id="${esc(pid(p))}">Вернуть</button>`)).join('') : '') }
+/* v39.1: один раздел вместо двух — цены, продвижение и снятые. Отметка «Продвигать» хранится на листе «Продвигать» (сервер с 31); добавление, цены и снятие — только при Code.gs 39 */
+function prodList() { const q = norm(pdQ), f = L => L.filter(p => norm(p.n).includes(q)).sort((a, b) => a.n.localeCompare(b.n, 'ru')), pr = new Set(promoL), on = new Set(P.map(pid)), off = new Set(offL.map(pid)), full = canP(), away = promoL.filter(k => !on.has(k)), tab = pdF == 'off' && !full ? 'all' : pdF;
+  const row = (n, sub, price, bt) => `<div class="rr prr gdrow"><div class="rn"><b>${esc(n)}</b>${sub ? `<span class="m">${esc(sub)}</span>` : ''}${price ? `<span class="m">${price.split(' · ').map(t => `<span class="nw">${t}</span>`).join(' · ')}</span>` : ''}</div>${bt ? `<div class="rbs">${bt}</div>` : ''}</div>`, info = p => [p.g, p.u, p.c].filter(Boolean).join(' · ');
+  const star = (k, m) => `<button class="rb2 ${m ? 'pmy' : 'no'}" data-a="prm" data-id="${esc(k)}" data-v="${m ? 0 : 1}">${ico(m ? 'check' : 'star', 18)}<span>${m ? 'Продвигаем' : 'Продвигать'}</span></button>`;
+  const chip = (v, t, n) => `<button class="chip${tab == v ? ' on' : ''}" data-a="pdf" data-v="${v}">${t} <em>${n}</em></button>`, nPm = P.filter(p => p.pm).length + away.length;
+  const chips = `<div class="chips shfc">${chip('all', 'Все', P.length)}${chip('pm', 'Продвигаем', nPm)}${full ? chip('off', 'Сняты', offL.length) : ''}</div>`, none = t => `<p class="empty">${q ? 'Ничего не найдено' : t}</p>`;
+  if (tab == 'off') return chips + (f(offL).map(p => row(p.n, info(p), prcT(p), `<button class="rb2 v" data-a="pon" data-id="${esc(pid(p))}">Вернуть</button>`)).join('') || none('Снятых с продажи товаров нет'));
+  const A = f(tab == 'pm' ? P.filter(p => p.pm) : P), L = A.slice(0, 80), W = tab == 'pm' ? away.filter(k => norm(k.split('|')[0]).includes(q)) : [];
+  return chips + (tab == 'pm' ? '<p class="m" style="margin:0 2px 10px">Эти товары все торговые видят во вкладке «Продвигать» и с меткой «Продвигаем».</p>' : '')
+    + (L.map(p => { const k = pid(p); return row(p.n, info(p) + (p.pc ? ' · «Продвигать» отмечено в прайсе' : ''), prcT(p), (full ? `<button class="rb2 no" data-a="pe" data-v="prods" data-id="${esc(k)}">Изменить</button>` : '') + (p.pc && !pr.has(k) ? '' : star(k, pr.has(k)))) }).join('') || (W.length ? '' : none(tab == 'pm' ? 'Пока ничего не продвигаем. Нажмите «Продвигать» у товара во вкладке «Все».' : 'В прайсе нет товаров')))
+    + (A.length > L.length ? `<p class="m">Показаны первые ${L.length} из ${A.length}: уточните поиск.</p>` : '')
+    + (W.length ? '<h3 class="sub">Сейчас не в каталоге</h3>' + W.map(k => row(k.split('|')[0], k.split('|').slice(1).filter(Boolean).join(' · ') + (off.has(k) ? ' · снят с продажи' : ' · нет в прайсе: переименован или убран'), '', star(k, true))).join('') : '') }
 function prodsView() { openSheet('prods', 'Товары и цены');
-  $('#sb').innerHTML = `<button class="ghost" style="margin:0 0 10px" data-a="pnew" data-v="prods">${ico('plus', 20)} Добавить товар</button><input id="pdq" type="search" placeholder="Найти товар" value="${esc(pdQ)}" style="margin-bottom:12px"><div id="pdl">${prodList()}</div>` }
+  $('#sb').innerHTML = (canP() ? `<button class="ghost" style="margin:0 0 10px" data-a="pnew" data-v="prods">${ico('plus', 20)} Добавить товар</button>` : '') + `<input id="pdq" type="search" placeholder="Найти товар" value="${esc(pdQ)}"><div id="pdl">${prodList()}</div>` }
 function prodBack() { const f = pe && pe.from, y = pe && pe.y; pe = null; if (f != 'prods') { closeSheet(); return drawList() } prodsView(); const sh = document.getElementById('sheet'); if (sh && y) sh.scrollTop = y }
 function prodEd(k, from) { const p = k ? P.find(x => pid(x) == k) : null; if (k && !p) return say('Товара уже нет в каталоге. Обновите прайс.');
   const sh = document.getElementById('sheet'); pe = { k: k || '', from: from || '', y: from && sh ? sh.scrollTop : 0 }; TAB.prod = from ? 'more' : 'main'; openSheet('prod', p ? 'Товар' : 'Новый товар');
@@ -512,11 +513,9 @@ async function prodSave() { if (!pe || peBusy) return; const g = id => { const e
   if (pv < pn && !await ask('Цена с НДС меньше цены без НДС.\nВсё верно?', 'Да, сохранить')) return;
   if (await pCall(b, old)) { if (view == 'prod') { pe = { k, from, y: pe ? pe.y : 0 }; prodBack() } toast(k ? 'Цены сохранены' : 'Товар добавлен') } }
 async function prodOff() { const p = pe && P.find(x => pid(x) == pe.k); if (!p || peBusy) return; const k = pid(p);
-  if (!await ask('Снять «' + p.n + (p.g ? ' ' + p.g : '') + '» с продажи?\nТорговые перестанут видеть товар в каталоге. Старые заявки не изменятся, вернуть можно в «Товары и цены».', 'Снять с продажи', '', true)) return;
+  if (!await ask('Снять «' + p.n + (p.g ? ' ' + p.g : '') + '» с продажи?\nТорговые перестанут видеть товар в каталоге. Старые заявки не изменятся, вернуть можно: «Профиль → Товары и цены → Сняты».', 'Снять с продажи', '', true)) return;
   if (await pCall({ act: 'off', key: k }, p)) { if (view == 'prod') prodBack(); toast('«' + p.n + '» снят с продажи', () => prodOn(k)) } }
 async function prodOn(k) { const p = offL.find(x => pid(x) == k); if (!p) return; if (await pCall({ act: 'on', key: k }, p)) { toast('«' + p.n + '» снова в продаже'); if (view == 'prods') $('#pdl').innerHTML = prodList() } }
-function promoView() { openSheet('promo', 'Продвигать товары');
-  $('#sb').innerHTML = `<p class="m" style="margin:0 2px 10px">Отмеченные товары видны всем торговым во вкладке «Продвигать» и с меткой «Продвигаем». Отмечать можно и в колонке «Продвигать» прайса.</p><input id="prq" type="search" placeholder="Найти товар" value="${esc(prQ)}" style="margin-bottom:12px"><div id="prl">${promoList()}</div>` }
 function histDetail(id) { // полная карточка заявки. v33: шапка как у карточки магазина, позиции и итог — как в оформлении
   const x = histById(id); if (!x) return; openSheet('hd', 'Заявка'); const R = (k, v) => `<div class="r"><span class="m">${k}</span><b>${v}</b></div>`, pend = CFG.API_URL && outbox.some(y => y.id == x.id);
   const rows = x.items ? x.items.map(t => `<div class="hdi"><span class="hdt"><b>${esc(t.n)}${t.g ? ' (' + esc(t.g) + ')' : ''}</b><span class="m">${qf(t.q)} ${esc(t.u)} × ${t.o != t.p ? `<s>${fm(t.o)}</s> ` : ''}${tg(t.p)}${t.nr ? ' · без ретро' : ''}</span></span><b>${tg(Math.round(t.p * t.q))}</b></div>`).join('')
@@ -1569,15 +1568,15 @@ document.addEventListener('click', async e => {   // async: вопросы (ask)
     toast(act == 'take' ? 'Точка закреплена за вами' : act == 'release' ? 'Точка свободна' : 'Точка передана: ' + nm); void prev }
   else if (a == 'geo') geoSave(cSh)
   else if (a == 'geodel') geoDel(cSh)
-  else if (a == 'prods') prodsView()
+  else if (a == 'prods') { if (role != 'admin') return; pdF = 'all'; pdQ = ''; prodsView() }
+  else if (a == 'pdf') { pdF = v; $('#pdl').innerHTML = prodList() }
   else if (a == 'pnew') { if (canP()) prodEd('', v) }
   else if (a == 'pe') { if (canP()) prodEd(id, v) }
   else if (a == 'psave') prodSave(); else if (a == 'poff') prodOff(); else if (a == 'pon') prodOn(id)
-  else if (a == 'promo') promoView()
   else if (a == 'prm') { if (prBusy || role != 'admin' || !id) return; prBusy = true;
     try { const r = await call({ admin: { op: 'promo', key: id, on: v == '1' } }); if (r && Array.isArray(r.promo)) { promoL = r.promo.map(String); LS('promo', promoL); applyFlags(); drawChips(); toast(v == '1' ? 'Товар продвигается' : 'Отметка снята') } else say('Не сохранилось: ' + (FAILR[r && r.reason] || (r && r.reason) || 'ошибка')) }
     catch (e) { say(e && e.auth ? 'Нужно войти заново.' : 'Нет связи: отметка не сохранена. Попробуйте ещё раз.') } finally { prBusy = false }
-    if (view == 'promo') $('#prl').innerHTML = promoList() }
+    if (view == 'prods') $('#pdl').innerHTML = prodList() }
   else if (a == 'rsn') { const e = $('#stn'); e.value = v || ''; document.querySelectorAll('.rsn button').forEach(q => q.classList.toggle('on', q.dataset.v == (v || ''))) }   // v31: причина «Отказались» одним нажатием
   else if (a == 'rtdy') { if (!v) return; cRt.d = v; shopCard(skey(cSh)) }
   else if (a == 'rttr') { if (role != 'admin') return; cRt.tr = v || me; shopCard(skey(cSh)) }
@@ -1708,7 +1707,7 @@ document.addEventListener('change', e => { const t = e.target;
   else if (t.id == 'impf') importBackup(t.files[0]); });
 document.addEventListener('toggle', e => { const d = e.target; if (!d || !d.matches || !d.matches('details.cs') || !d.dataset || !d.dataset.s) return;   // v30: раскрытые разделы карточки запоминаются (раньше сворачивались при любом нажатии внутри)
   const k = d.dataset.s == 'rt' ? 'rt0' : d.dataset.s, on = d.dataset.s == 'rt' ? !d.open : d.open; if (on) cOpen.add(k); else cOpen.delete(k); LS('copen', [...cOpen]) }, true);   // v37.4: «В маршрут» раскрыт, пока сам не свернёшь (запоминается как «rt0»)
-document.addEventListener('input', e => { if (e.target.id == 'shq') { shQ = e.target.value; if (view == 'rplan') drawWeekAdd(); else drawShops() } else if (e.target.id == 'prq') { prQ = e.target.value; $('#prl').innerHTML = promoList() } else if (e.target.id == 'pdq') { pdQ = e.target.value; $('#pdl').innerHTML = prodList() } });
+document.addEventListener('input', e => { if (e.target.id == 'shq') { shQ = e.target.value; if (view == 'rplan') drawWeekAdd(); else drawShops() } else if (e.target.id == 'pdq') { pdQ = e.target.value; $('#pdl').innerHTML = prodList() } });
 $('#q').oninput = e => { Q = e.target.value.toLowerCase(); drawList() };
 ['d', 's', 'a'].forEach(k => $('#' + k).addEventListener('change', e => { if (k == 'd') { pickD(e.target.value); $('#d').value = H.d; drawD(); drawHf(); return save() } H[k] = e.target.value;
   if (k == 's') { // название магазина приводим к записи из общей базы (сначала тот же город), подставляем город, адрес и ID

@@ -681,3 +681,5 @@ button.pfc:active{transform:none;opacity:.92}
 /* v39: товары прайса (администратор) */
 .padd{grid-column:1/-1;margin:0;min-height:48px;font-size:calc(16px*var(--fz))}.ped{align-self:flex-start;min-height:44px;padding:0}
 .pdh9{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}.pdh9 b{font-size:calc(20px*var(--fz));font-weight:800;line-height:1.2;overflow-wrap:anywhere}.prr .rn .m{display:block}
+.rb2.pmy{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}   /* v39.1: товар продвигается */
+.gdrow{flex-wrap:wrap;padding:12px}.gdrow .rn{flex:1 1 100%}.gdrow .rbs{flex:1 1 100%;flex-direction:row}.gdrow .rb2{min-height:48px;min-width:0}.nw{white-space:nowrap}
